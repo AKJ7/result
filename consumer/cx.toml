@@ -1,0 +1,11 @@
+# A project that uses `result` the way a consumer of the published package does, from outside the
+# package and at another language standard. The release script builds and runs it.
+
+[package]
+name = "result-consumer"
+version = "0.0.0"
+language = "c++"
+standard = 23
+
+[dependencies]
+result = { path = ".." }

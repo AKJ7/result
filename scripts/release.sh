@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Checks a release of `result` and, with --publish, publishes it and tags it.
+#
+#   scripts/release.sh                          every check, then `cx publish --dry-run`
+#   scripts/release.sh --publish                ... then `cx publish` and `git tag vX.Y.Z`
+#   scripts/release.sh --publish --index DIR    publish into a static index instead
+#   scripts/release.sh --publish --registry N   publish to a named registry
+#
+# Stops at the first failure. Steps:
+#   1. the working tree is clean, the version is new, and CHANGELOG.md has an entry for it;
+#   2. the test matrix: GCC and Clang, each in debug, release, asan and cxx23, warnings as errors;
+#   3. the examples build and exit with 0, and the benchmarks build;
+#   4. the consumer project (consumer/) builds and runs;
+#   5. `cx doc` has no warnings;
+#   6. `cx semver-check` against the last published version (skipped for the first release);
+#   7. `cx publish --dry-run`, then with --publish: `cx publish` and the git tag.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+publish=false
+registry_args=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+    --publish) publish=true ;;
+    --index | --registry)
+        registry_args+=("$1" "$2")
+        shift
+        ;;
+    -h | --help)
+        sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+        exit 0
+        ;;
+    *)
+        echo "error: unknown argument $1" >&2
+        exit 2
+        ;;
+    esac
+    shift
+done
+
+step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+fail() {
+    echo "error: $*" >&2
+    exit 1
+}
+
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' cx.toml | head -1)
+[[ -n "$version" ]] || fail "no version in cx.toml"
+
+step "release $version: checking the working tree"
+[[ -z "$(git status --porcelain)" ]] || fail "the working tree has uncommitted changes"
+! git rev-parse -q --verify "refs/tags/v$version" >/dev/null || fail "tag v$version exists already: bump the version"
+grep -q "^## \[\?$version\]\?" CHANGELOG.md || fail "CHANGELOG.md has no '## $version' section"
+
+for cxx in g++ clang++; do
+    for profile in debug release asan cxx23; do
+        step "tests: $cxx, $profile"
+        args=()
+        case "$profile" in
+        debug) ;;
+        release) args=(--release) ;;
+        *) args=(--profile "$profile") ;;
+        esac
+        CXX=$cxx cx test "${args[@]}" --deny-warnings
+    done
+done
+
+step "examples"
+cx build --examples --deny-warnings
+for example in examples/*.cpp; do
+    name=$(basename "$example" .cpp)
+    [[ "$name" == main ]] && continue
+    "target/debug/examples/$name" >/dev/null || fail "example $name failed"
+done
+target/debug/examples/main 3 4 >/dev/null || fail "example main failed"
+if target/debug/examples/main 3 x 2>/dev/null; then fail "example main should fail on bad input"; fi
+
+step "benchmarks build"
+cx bench -- --benchmark_min_time=0.001s >/dev/null
+
+step "consumer project"
+(cd consumer && cx run -q)
+
+step "documentation"
+doc_log=$(cx doc --no-deps 2>&1)
+if grep -q warning <<<"$doc_log"; then
+    grep warning <<<"$doc_log" >&2
+    fail "cx doc has warnings"
+fi
+
+step "semver check"
+if semver_log=$(cx semver-check "${registry_args[@]}" 2>&1); then
+    echo "$semver_log"
+elif grep -qiE 'no (older|published) version|not (found|in the registry)' <<<"$semver_log"; then
+    echo "no published version to compare with: skipped"
+else
+    echo "$semver_log" >&2
+    fail "cx semver-check failed"
+fi
+
+step "publish (dry run)"
+cx publish "${registry_args[@]}" --dry-run
+
+if $publish; then
+    step "publish"
+    cx publish "${registry_args[@]}"
+    git tag -a "v$version" -m "result $version"
+    echo "tagged v$version; push it with: git push origin v$version"
+else
+    echo
+    echo "all checks passed; run with --publish to publish $version"
+fi
