@@ -1,0 +1,275 @@
+/**
+ * @file interop.hpp
+ * @brief Conversions between `Result` and the other ways C++ reports errors: `std::expected`,
+ * `std::optional`, exceptions, `errno` and `std::errc`.
+ *
+ * Included by `result.hpp`; don't include it directly.
+ */
+#pragma once
+
+#include <cerrno>
+#include <charconv>
+#include <exception>
+#include <functional>
+#include <optional>
+#include <system_error>
+#include <type_traits>
+#include <utility>
+
+#if defined(__cpp_lib_expected)
+#include <expected>
+#endif
+
+namespace result {
+
+// --- std::expected ------------------------------------------------------------------------------
+
+#if defined(__cpp_lib_expected)
+/**
+ * @brief Converts a `std::expected<T, E>` (C++23) into a `Result<T, E>`.
+ *
+ * The other direction is `Result::to_expected()`.
+ *
+ * @param e the `std::expected`, copied or moved from.
+ * @return the equivalent `Result`.
+ */
+template <class Exp>
+    requires requires { typename std::remove_cvref_t<Exp>::unexpected_type; }
+[[nodiscard]] constexpr auto from_expected(Exp&& e) {
+    using V = std::remove_cvref_t<Exp>;
+    using R = Result<typename V::value_type, typename V::error_type>;
+    if (!e.has_value()) {
+        return R(in_place_err, std::forward<Exp>(e).error());
+    }
+    if constexpr (std::is_void_v<typename V::value_type>) {
+        return R(in_place_ok);
+    } else {
+        return R(in_place_ok, *std::forward<Exp>(e));
+    }
+}
+#endif
+
+// --- std::optional ------------------------------------------------------------------------------
+
+/**
+ * @brief `Ok(value)` for an engaged optional, `Err(error)` for an empty one: Rust's
+ * `Option::ok_or`.
+ *
+ * @code
+ * Result<User, NotFound> u = result::ok_or(cache.find(id), NotFound{id});
+ * @endcode
+ *
+ * @param opt the optional, copied or moved from.
+ * @param error the error for an empty optional; evaluated even when it isn't used.
+ * @return the `Result`.
+ */
+template <class Opt, class G>
+    requires detail::is_optional_v<std::remove_cvref_t<Opt>>
+[[nodiscard]] constexpr auto ok_or(Opt&& opt, G&& error) {
+    using R = Result<typename std::remove_cvref_t<Opt>::value_type, std::remove_cvref_t<G>>;
+    if (opt.has_value()) {
+        return R(in_place_ok, *std::forward<Opt>(opt));
+    }
+    return R(in_place_err, std::forward<G>(error));
+}
+
+/**
+ * @brief `Ok(value)` for an engaged optional, `Err(f())` for an empty one: Rust's
+ * `Option::ok_or_else`.
+ *
+ * @param opt the optional, copied or moved from.
+ * @param f makes the error; called only for an empty optional.
+ * @return the `Result`.
+ */
+template <class Opt, class Fn>
+    requires detail::is_optional_v<std::remove_cvref_t<Opt>> && std::is_invocable_v<Fn>
+[[nodiscard]] constexpr auto ok_or_else(Opt&& opt, Fn&& f) {
+    using R = Result<typename std::remove_cvref_t<Opt>::value_type, std::remove_cvref_t<std::invoke_result_t<Fn>>>;
+    if (opt.has_value()) {
+        return R(in_place_ok, *std::forward<Opt>(opt));
+    }
+    return R(in_place_err, std::invoke(std::forward<Fn>(f)));
+}
+
+// --- exceptions ---------------------------------------------------------------------------------
+
+#if RESULT_HAS_EXCEPTIONS
+/**
+ * @brief Calls `f`, turning an exception of type `Ex` into an `Err`.
+ *
+ * Other exceptions propagate. To catch several types, name a common base class.
+ *
+ * @code
+ * Result<Json, std::runtime_error> j = result::try_call<std::runtime_error>([&] { return Json::parse(s); });
+ * @endcode
+ *
+ * @tparam Ex the exception type to catch (by `const&`; the error is a copy).
+ * @param f the function; its return value (or `void`) becomes the `Ok`.
+ * @param args the arguments for `f`.
+ * @return `Ok(f(args...))`, or `Err(exception)`.
+ */
+template <class Ex, class Fn, class... Args>
+    requires std::is_invocable_v<Fn, Args...>
+[[nodiscard]] auto try_call(Fn&& f, Args&&... args) -> Result<std::invoke_result_t<Fn, Args...>, Ex> {
+    using T = std::invoke_result_t<Fn, Args...>;
+    using R = Result<T, Ex>;
+    try {
+        if constexpr (std::is_void_v<T>) {
+            std::invoke(std::forward<Fn>(f), std::forward<Args>(args)...);
+            return R(in_place_ok);
+        } else {
+            return R(in_place_ok, std::invoke(std::forward<Fn>(f), std::forward<Args>(args)...));
+        }
+    } catch (const Ex& e) {
+        return R(in_place_err, e);
+    }
+}
+
+/**
+ * @brief Calls `f`, turning any exception into an `Err` holding its `std::exception_ptr`: like
+ * Rust's `catch_unwind`.
+ *
+ * @param f the function; its return value (or `void`) becomes the `Ok`.
+ * @param args the arguments for `f`.
+ * @return `Ok(f(args...))`, or `Err(std::current_exception())`.
+ */
+template <class Fn, class... Args>
+    requires std::is_invocable_v<Fn, Args...>
+[[nodiscard]] auto catch_all(Fn&& f, Args&&... args) -> Result<std::invoke_result_t<Fn, Args...>, std::exception_ptr> {
+    using T = std::invoke_result_t<Fn, Args...>;
+    using R = Result<T, std::exception_ptr>;
+    try {
+        if constexpr (std::is_void_v<T>) {
+            std::invoke(std::forward<Fn>(f), std::forward<Args>(args)...);
+            return R(in_place_ok);
+        } else {
+            return R(in_place_ok, std::invoke(std::forward<Fn>(f), std::forward<Args>(args)...));
+        }
+    } catch (...) {
+        return R(in_place_err, std::current_exception());
+    }
+}
+
+/**
+ * @brief Wraps a throwing function into one that returns a `Result`, catching `Ex`.
+ *
+ * Useful to put throwing code into a chain:
+ * @code
+ * auto json = read_file(path).and_then(result::catching<std::runtime_error>(&Json::parse));
+ * @endcode
+ * (The chain's error type must then be `Ex`.)
+ *
+ * @tparam Ex the exception type to catch.
+ * @param f the throwing function.
+ * @return a function object calling `try_call<Ex>(f, args...)`.
+ */
+template <class Ex, class Fn>
+[[nodiscard]] auto catching(Fn&& f) {
+    return [fn = std::forward<Fn>(f)](auto&&... args) {
+        return try_call<Ex>(fn, std::forward<decltype(args)>(args)...);
+    };
+}
+#endif
+
+// --- error codes --------------------------------------------------------------------------------
+
+/**
+ * @brief Checks the return value of a C function that reports failure with `-1` (or a null
+ * pointer) and `errno`.
+ *
+ * Pass the call's result directly, so `errno` is read right after it:
+ * @code
+ * Result<int, std::error_code> fd = result::from_errno(::open(path, O_RDONLY));
+ * @endcode
+ *
+ * @param ret the return value.
+ * @return `Ok(ret)`, or `Err(std::error_code(errno, std::generic_category()))`.
+ */
+template <class T>
+    requires std::is_integral_v<T> || std::is_pointer_v<T>
+[[nodiscard]] Result<T, std::error_code> from_errno(T ret) {
+    const int saved = errno;
+    bool failed = false;
+    if constexpr (std::is_pointer_v<T>) {
+        failed = ret == nullptr;
+    } else {
+        failed = ret == static_cast<T>(-1);
+    }
+    if (failed) {
+        return Result<T, std::error_code>(in_place_err, saved, std::generic_category());
+    }
+    return Result<T, std::error_code>(in_place_ok, ret);
+}
+
+/**
+ * @brief Like `from_errno`, for calls whose return value only says whether they failed.
+ *
+ * @code
+ * RESULT_TRY_VOID(result::from_errno_void(::close(fd)));
+ * @endcode
+ *
+ * @param ret the return value; `-1` means failure.
+ * @return `Ok()`, or `Err(std::error_code(errno, std::generic_category()))`.
+ */
+[[nodiscard]] inline Result<void, std::error_code> from_errno_void(int ret) {
+    const int saved = errno;
+    if (ret == -1) {
+        return Result<void, std::error_code>(in_place_err, saved, std::generic_category());
+    }
+    return Ok();
+}
+
+/**
+ * @brief `Ok()` for `std::errc{}`, otherwise `Err(code)`.
+ *
+ * @param code the error code.
+ */
+[[nodiscard]] constexpr Result<void, std::errc> from_errc(std::errc code) noexcept {
+    if (code == std::errc{}) {
+        return Ok();
+    }
+    return Err(code);
+}
+
+/**
+ * @brief The result of `std::from_chars`: `Ok(end of the parsed characters)` or `Err(ec)`.
+ *
+ * @code
+ * int value = 0;
+ * auto r = result::from_errc(std::from_chars(s.data(), s.data() + s.size(), value));
+ * @endcode
+ *
+ * @param r what `std::from_chars` returned.
+ */
+[[nodiscard]] constexpr Result<const char*, std::errc> from_errc(std::from_chars_result r) noexcept {
+    if (r.ec == std::errc{}) {
+        return Ok(r.ptr);
+    }
+    return Err(r.ec);
+}
+
+/**
+ * @brief The result of `std::to_chars`: `Ok(end of the written characters)` or `Err(ec)`.
+ *
+ * @param r what `std::to_chars` returned.
+ */
+[[nodiscard]] constexpr Result<char*, std::errc> from_errc(std::to_chars_result r) noexcept {
+    if (r.ec == std::errc{}) {
+        return Ok(r.ptr);
+    }
+    return Err(r.ec);
+}
+
+/** @brief `std::errc` errors convert to `std::error_code`, so `RESULT_TRY` can pass them on. */
+template <>
+struct error_from<std::error_code, std::errc> {
+    static std::error_code convert(std::errc e) noexcept { return std::make_error_code(e); }
+};
+
+/** @brief `std::error_code` errors convert to `std::system_error`. */
+template <>
+struct error_from<std::system_error, std::error_code> {
+    static std::system_error convert(const std::error_code& e) { return std::system_error(e); }
+};
+
+} // namespace result

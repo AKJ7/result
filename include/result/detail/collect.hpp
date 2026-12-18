@@ -1,0 +1,191 @@
+/**
+ * @file collect.hpp
+ * @brief Collecting ranges of `Result`s: Rust's `FromIterator`, `Sum` and `Product` for `Result`.
+ *
+ * Included by `result.hpp`; don't include it directly.
+ */
+#pragma once
+
+#include <concepts>
+#include <iterator>
+#include <ranges>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace result {
+
+namespace detail {
+
+/** @brief The `Result` type of a range's elements. */
+template <class Rng>
+using range_result_t = std::remove_cvref_t<std::ranges::range_reference_t<Rng>>;
+
+/** @brief Satisfied by input ranges whose elements are `Result`s. */
+template <class Rng>
+concept result_range = std::ranges::input_range<Rng> && result_type<range_result_t<Rng>>;
+
+/** @brief The error type a collected range reports: the elements' error type, without references. */
+template <class Rng>
+using range_error_t = std::remove_cvref_t<typename range_result_t<Rng>::error_type>;
+
+/** @brief The value type a collected range holds: the elements' value type, without references. */
+template <class Rng>
+using range_value_t = std::remove_cvref_t<typename range_result_t<Rng>::value_type>;
+
+/** @brief Appends `value` to `c` with the first of `emplace_back`, `push_back`, `insert(end, v)` and `insert(v)`. */
+template <class C, class V>
+constexpr void append(C& c, V&& value) {
+    if constexpr (requires { c.emplace_back(std::forward<V>(value)); }) {
+        c.emplace_back(std::forward<V>(value));
+    } else if constexpr (requires { c.push_back(std::forward<V>(value)); }) {
+        c.push_back(std::forward<V>(value));
+    } else if constexpr (requires { c.insert(c.end(), std::forward<V>(value)); }) {
+        c.insert(c.end(), std::forward<V>(value));
+    } else {
+        static_assert(requires { c.insert(std::forward<V>(value)); },
+                      "collect: the container needs emplace_back, push_back or insert");
+        c.insert(std::forward<V>(value));
+    }
+}
+
+/** @brief The adaptor `collect_to` returns. */
+template <template <class...> class C>
+struct CollectTo {};
+
+} // namespace detail
+
+/**
+ * @brief Collects a range of `Result`s into one `Result` of a container: Rust's
+ * `iter.collect::<Result<C, E>>()`.
+ *
+ * Returns the first `Err` without reading further, so an input range (a generator, a stream) is
+ * consumed only up to the error. Values are moved out of the range when it yields rvalues.
+ *
+ * @code
+ * Result<std::vector<int>, ParseError> nums =
+ *     result::collect<std::vector<int>>(fields | std::views::transform(parse_int));
+ * @endcode
+ *
+ * @tparam C the container: anything with `emplace_back`, `push_back` or `insert`. `void`
+ * collects a range of `Result<void, E>` (or discards the values) into a `Result<void, E>`.
+ * @param rng the range of `Result`s.
+ * @return `Ok(container)` with every value in order, or the first `Err`.
+ */
+template <class C, detail::result_range Rng>
+[[nodiscard]] constexpr Result<C, detail::range_error_t<Rng>> collect(Rng&& rng) {
+    using R = Result<C, detail::range_error_t<Rng>>;
+    static_assert(!detail::result_type<C>,
+                  "collect: name the container, not the Result: collect<std::vector<int>>(range)");
+    if constexpr (std::is_void_v<C>) {
+        for (auto&& r : rng) {
+            if (r.is_err()) {
+                return R(in_place_err, std::forward<decltype(r)>(r).unwrap_err_unchecked());
+            }
+        }
+        return R(in_place_ok);
+    } else {
+        C out;
+        if constexpr (std::ranges::sized_range<Rng> && requires { out.reserve(std::size_t{}); }) {
+            out.reserve(static_cast<std::size_t>(std::ranges::size(rng)));
+        }
+        for (auto&& r : rng) {
+            if (r.is_err()) {
+                return R(in_place_err, std::forward<decltype(r)>(r).unwrap_err_unchecked());
+            }
+            detail::append(out, std::forward<decltype(r)>(r).unwrap_unchecked());
+        }
+        return R(in_place_ok, std::move(out));
+    }
+}
+
+/**
+ * @brief A range adaptor for `collect`, deducing the container's element type.
+ *
+ * @code
+ * auto nums = fields | std::views::transform(parse_int) | result::collect_to<std::vector>();
+ * // Result<std::vector<int>, ParseError>
+ * @endcode
+ *
+ * @tparam C a container template taking the element type as its first argument.
+ */
+template <template <class...> class C>
+[[nodiscard]] constexpr detail::CollectTo<C> collect_to() noexcept {
+    return {};
+}
+
+/** @brief Applies `collect_to`: `range | result::collect_to<std::vector>()`. */
+template <detail::result_range Rng, template <class...> class C>
+[[nodiscard]] constexpr auto operator|(Rng&& rng, detail::CollectTo<C>) {
+    return collect<C<detail::range_value_t<Rng>>>(std::forward<Rng>(rng));
+}
+
+/**
+ * @brief Adds up a range of `Result`s: Rust's `Sum` for `Result`.
+ *
+ * Starts from `T{}` and adds each value with `+=`; returns the first `Err` without reading further.
+ *
+ * @tparam T the sum's type; by default the elements' value type.
+ * @param rng the range of `Result`s.
+ * @return `Ok(sum)` or the first `Err`.
+ */
+template <class T = void, detail::result_range Rng>
+[[nodiscard]] constexpr auto sum(Rng&& rng) {
+    using V = std::conditional_t<std::is_void_v<T>, detail::range_value_t<Rng>, T>;
+    using R = Result<V, detail::range_error_t<Rng>>;
+    V total{};
+    for (auto&& r : rng) {
+        if (r.is_err()) {
+            return R(in_place_err, std::forward<decltype(r)>(r).unwrap_err_unchecked());
+        }
+        total += std::forward<decltype(r)>(r).unwrap_unchecked();
+    }
+    return R(in_place_ok, std::move(total));
+}
+
+/**
+ * @brief Multiplies a range of `Result`s: Rust's `Product` for `Result`.
+ *
+ * Starts from `T(1)` and multiplies with `*=`; returns the first `Err` without reading further.
+ *
+ * @tparam T the product's type; by default the elements' value type.
+ * @param rng the range of `Result`s.
+ * @return `Ok(product)` or the first `Err`.
+ */
+template <class T = void, detail::result_range Rng>
+[[nodiscard]] constexpr auto product(Rng&& rng) {
+    using V = std::conditional_t<std::is_void_v<T>, detail::range_value_t<Rng>, T>;
+    using R = Result<V, detail::range_error_t<Rng>>;
+    V total(1);
+    for (auto&& r : rng) {
+        if (r.is_err()) {
+            return R(in_place_err, std::forward<decltype(r)>(r).unwrap_err_unchecked());
+        }
+        total *= std::forward<decltype(r)>(r).unwrap_unchecked();
+    }
+    return R(in_place_ok, std::move(total));
+}
+
+/**
+ * @brief Splits a range of `Result`s into the values and the errors, keeping both: Rust's
+ * `itertools::partition_result`.
+ *
+ * @param rng the range of `Result`s; every element is read.
+ * @return the values and the errors, each in order.
+ */
+template <detail::result_range Rng>
+    requires(!std::is_void_v<detail::range_value_t<Rng>>)
+[[nodiscard]] constexpr std::pair<std::vector<detail::range_value_t<Rng>>, std::vector<detail::range_error_t<Rng>>>
+partition(Rng&& rng) {
+    std::pair<std::vector<detail::range_value_t<Rng>>, std::vector<detail::range_error_t<Rng>>> out;
+    for (auto&& r : rng) {
+        if (r.is_ok()) {
+            out.first.push_back(std::forward<decltype(r)>(r).unwrap_unchecked());
+        } else {
+            out.second.push_back(std::forward<decltype(r)>(r).unwrap_err_unchecked());
+        }
+    }
+    return out;
+}
+
+} // namespace result

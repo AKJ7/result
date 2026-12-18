@@ -1,0 +1,38 @@
+[package]
+name = "result"
+version = "1.0.0"
+description = "Rust's Result<T, E> for C++20: every method of std::result::Result, plus std::expected interop and a portable ? operator"
+license = "MIT"
+authors = [{ name = "AKJ7" }]
+language = "c++"
+standard = 20
+cx-version = "1.4"
+include = ["CHANGELOG.md"]
+exclude = ["docs/**", "consumer/**", "scripts/**"]
+
+[dev-dependencies]
+googletest = { git = "https://github.com/google/googletest", tag = "v1.17.0", targets = ["GTest::gtest_main"], options = ["INSTALL_GTEST=OFF", "BUILD_GMOCK=OFF"] }
+
+benchmark = { git = "https://github.com/google/benchmark", tag = "v1.10.0", targets = ["benchmark::benchmark"], options = ["BENCHMARK_ENABLE_TESTING=OFF", "BENCHMARK_ENABLE_GTEST_TESTS=OFF", "BENCHMARK_ENABLE_INSTALL=OFF"] }
+
+[[bench]]
+name = "runtime"
+harness = "google-benchmark"
+
+[[bench]]
+name = "codegen"
+harness = "google-benchmark"
+
+[test]
+framework = "gtest"
+
+[lints]
+level = "strict"
+
+[profile.asan]
+inherits = "debug"
+sanitizers = ["address", "undefined"]
+
+[profile.cxx23]
+inherits = "debug"
+flags = ["-std=c++23"]

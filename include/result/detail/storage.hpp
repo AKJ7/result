@@ -1,0 +1,161 @@
+/**
+ * @file storage.hpp
+ * @brief How a `Result` stores `void` and reference payloads, and the concepts that decide which
+ * constructors exist.
+ */
+#pragma once
+
+#include <memory>
+#include <optional>
+#include <type_traits>
+#include <utility>
+
+#include "tags.hpp"
+
+namespace result::detail {
+
+/** @brief What a `void` payload is stored as. */
+struct Empty {
+    /** @brief All empty payloads are equal. */
+    friend constexpr bool operator==(Empty, Empty) noexcept { return true; }
+};
+
+/**
+ * @brief What a reference payload `R` (an lvalue reference type) is stored as: a pointer.
+ *
+ * Assigning a `RefBox` rebinds it, like `std::reference_wrapper`.
+ */
+template <class R>
+struct RefBox {
+    /** @brief The referenced object. Never null. */
+    std::remove_reference_t<R>* ptr;
+};
+
+/** @brief The type a payload `T` is stored as. */
+template <class T>
+using stored_t = std::conditional_t<std::is_void_v<T>, Empty,
+                                    std::conditional_t<std::is_reference_v<T>, RefBox<T>, T>>;
+
+/** @brief True for every `Result<T, E>`. */
+template <class T>
+inline constexpr bool is_result_v = false;
+template <class T, class E>
+inline constexpr bool is_result_v<Result<T, E>> = true;
+
+/** @brief Satisfied by `Result` types, ignoring references and cv-qualifiers. */
+template <class T>
+concept result_type = is_result_v<std::remove_cvref_t<T>>;
+
+/** @brief True for every `std::optional<T>`. */
+template <class T>
+inline constexpr bool is_optional_v = false;
+template <class T>
+inline constexpr bool is_optional_v<std::optional<T>> = true;
+
+/** @brief Whether a pointer to `From` converts to a pointer to `To`: a reference can bind without a temporary. */
+template <class To, class From>
+concept binds_reference = std::is_lvalue_reference_v<From> &&
+                          std::is_convertible_v<std::remove_reference_t<From>*, std::remove_reference_t<To>*>;
+
+/**
+ * @brief Whether a payload of type `T` can be constructed from `Arg`.
+ *
+ * A reference payload only binds to lvalues of a compatible type, never to a temporary that would
+ * dangle.
+ */
+template <class T, class Arg>
+concept payload_constructible = (std::is_reference_v<T> && binds_reference<T, Arg>) ||
+                                (!std::is_reference_v<T> && std::is_constructible_v<T, Arg>);
+
+/** @brief Whether the construction of `payload_constructible` is implicit. */
+template <class T, class Arg>
+concept payload_convertible = (std::is_reference_v<T> && binds_reference<T, Arg>) ||
+                              (!std::is_reference_v<T> && std::is_convertible_v<Arg, T>);
+
+/** @brief Whether `error_from<To, From>` has a usable `convert`. */
+template <class To, class From>
+concept has_error_from = requires(From&& from) {
+    { error_from<To, std::remove_cvref_t<From>>::convert(std::forward<From>(from)) } -> std::convertible_to<To>;
+};
+
+/** @brief Whether an error payload of type `E` can be constructed from `Arg`, directly or through `error_from`. */
+template <class E, class Arg>
+concept error_constructible = payload_constructible<E, Arg> || (!std::is_reference_v<E> && has_error_from<E, Arg>);
+
+/** @brief Whether the construction of `error_constructible` is implicit. */
+template <class E, class Arg>
+concept error_convertible = payload_convertible<E, Arg> || (!std::is_reference_v<E> && has_error_from<E, Arg>);
+
+/**
+ * @brief Constructs the stored form of payload `T` at `where` from `args`.
+ *
+ * @param where the union member to construct.
+ * @param args nothing for `void`, one lvalue for a reference, constructor arguments otherwise.
+ */
+template <class T, class... Args>
+constexpr void construct_payload(stored_t<T>* where, Args&&... args) {
+    if constexpr (std::is_void_v<T>) {
+        std::construct_at(where);
+    } else if constexpr (std::is_reference_v<T>) {
+        static_assert(sizeof...(Args) == 1, "a reference payload is bound to exactly one lvalue");
+        std::remove_reference_t<T>& ref = (args, ...);
+        std::construct_at(where, RefBox<T>{std::addressof(ref)});
+    } else {
+        std::construct_at(where, std::forward<Args>(args)...);
+    }
+}
+
+/**
+ * @brief Constructs the stored form of error payload `E` at `where` from one argument, through
+ * `error_from` when `E` can't be constructed from it directly.
+ */
+template <class E, class Arg>
+constexpr void construct_error(stored_t<E>* where, Arg&& arg) {
+    if constexpr (payload_constructible<E, Arg&&>) {
+        construct_payload<E>(where, std::forward<Arg>(arg));
+    } else {
+        std::construct_at(where, error_from<E, std::remove_cvref_t<Arg>>::convert(std::forward<Arg>(arg)));
+    }
+}
+
+/**
+ * @brief Copies the cv- and reference qualification of `Self` onto `T`: what a payload looks like
+ * through a `Result` of that value category.
+ *
+ * A reference payload `T` stays `T`: a `Result<int&, E>` gives `int&` however it is accessed.
+ */
+template <class Self, class T>
+using forward_like_t = std::conditional_t<
+    std::is_reference_v<T>, T,
+    std::conditional_t<std::is_lvalue_reference_v<Self>,
+                       std::conditional_t<std::is_const_v<std::remove_reference_t<Self>>, const T&, T&>,
+                       std::conditional_t<std::is_const_v<std::remove_reference_t<Self>>, const T&&, T&&>>>;
+
+/** @brief Gets the payload `T` out of its stored form, qualified like `Self`. */
+template <class T, class Self, class Stored>
+constexpr forward_like_t<Self, T> unwrap_stored(Stored&& stored) noexcept {
+    if constexpr (std::is_reference_v<T>) {
+        return *stored.ptr;
+    } else {
+        return static_cast<forward_like_t<Self, T>>(stored);
+    }
+}
+
+/**
+ * @brief What a payload `T`, accessed as `Self`, is returned as when it leaves the `Result` for
+ * good: a reference into the `Result` for lvalues, a value (moved or copied) for rvalues.
+ */
+template <class Self, class T>
+struct extract {
+    using type = std::conditional_t<std::is_reference_v<T> || std::is_lvalue_reference_v<Self>,
+                                    forward_like_t<Self, T>, std::remove_cv_t<T>>;
+};
+template <class Self>
+struct extract<Self, void> {
+    using type = void;
+};
+/** @copydoc extract */
+template <class Self, class T>
+using extract_t = typename extract<Self, T>::type;
+
+} // namespace result::detail
