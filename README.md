@@ -29,7 +29,7 @@ int port = parse_port(arg)
 meaning (`map`, `and_then`, `unwrap_or_else`, `inspect_err`, `transpose`, `flatten`, ...), its
 traits (comparison, hashing, `Debug` formatting, iteration, `collect`, `sum`, `product`) and
 Rust's panic messages. `Result<void, E>` and `Result<T&, E>` work. See
-[`docs/rust-to-cpp.md`](docs/rust-to-cpp.md) for every item.
+`docs/rust-to-cpp.md` for every item.
 
 **Rust's `?`, portable.** `RESULT_TRY_ASSIGN(auto x, f());` on every compiler, the expression
 `RESULT_TRY(f())` on GCC and Clang, and `co_await f()` in coroutines. It works on `Result`,
@@ -60,8 +60,8 @@ specialization turns it into the exit status. Example: `exit_codes`.
 
 **Small and fast.** About 20% slower than hand-written error codes in a tight parsing loop, the
 same as them in small functions, and far cheaper than exceptions once errors happen (see
-[Benchmarks](#benchmarks)). `Option<T&>` is one pointer, and `result::niche_traits` makes `Option<T>` and `Result<void, E>`
-as small as `T` and `E`, like Rust's niche optimization. Example: `niche`.
+Benchmarks below). `Option<T&>` is one pointer, and `result::niche_traits` makes `Option<T>`
+and `Result<void, E>` as small as `T` and `E`, like Rust's niche optimization. Example: `niche`.
 
 **Formatting.** `std::format("{}", r)`, `std::cout << r` and their wide versions print `Ok(3)`,
 `Err("boom")`, `Some(3)`, `None`. Examples: `basics`, `wide_format`.
@@ -88,7 +88,7 @@ result = "^1"
   `result::set_panic_handler` installs your own.
 - `#define RESULT_NO_FORMAT` leaves `<format>` out, which halves the include cost (not with
   `<result/error.hpp>`).
-- Coming from `std::expected`? Read [`docs/from-expected.md`](docs/from-expected.md).
+- Coming from `std::expected`? Read `docs/from-expected.md`.
 
 ## Compilers, debuggers and modules
 

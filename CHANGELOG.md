@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 - 2026-12-19
 
 ### Added
 
@@ -45,6 +45,8 @@
 ### Changed
 
 - `<result/coro.hpp>` includes `<result/option.hpp>`, for `Option` coroutines.
+- `r.context(msg)` makes the message a `std::string` only for an `Err`, so it never allocates on
+  the `Ok` path.
 
 ## 1.0.0 - 2026-12-18
 
