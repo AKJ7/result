@@ -49,6 +49,7 @@ anyhow-style error type (`<result/error.hpp>`, see [below](#error-handling-like-
 | `unwrap_unchecked()`, `unwrap_err_unchecked()` | same | checked (a panic) in builds without `NDEBUG` |
 | `copied()`, `cloned()` | same | on `Result<T&, E>`; `copied` needs a trivially copyable `T` |
 | `transpose()` | same | the inverse is the free function `result::transpose(opt)` |
+| (`return Err(e)` after a check) | `std::move(r).propagate()` | `Err(error)`, for returning a failed `Result` from a function with another value type; panics on `Ok` |
 | `flatten()` | same | on `Result<Result<T, E>, E>` |
 
 ## Traits
@@ -154,5 +155,10 @@ The kind is for programs that map errors to exit codes: `fail(Kind::Network, "..
 ## Not ported
 
 `CloneFromCell`, `UseCloned`, `StructuralPartialEq` and the `Poll`/`Yeet` residuals have no C++
-meaning; C++ has no auto traits (`Send`, `Sync`, ...); and there is no niche optimization, so
-`Result<NonZeroI32, ()>` is not 4 bytes.
+meaning, and C++ has no auto traits (`Send`, `Sync`, ...).
+
+**Niches** are opt-in: C++ types don't say which of their values can't occur, so a
+`result::niche_traits<T>` specialization declares one. Then `Option<T>` stores it for `None` and
+`Result<void, T>` for `Ok`, and both are as small as `T`. `Option<T&>` needs none: a null
+pointer is `None`. `Option<T*>` keeps its flag, because a null pointer is a valid `Some` in C++.
+`Result<T, E>` with two non-empty payloads always has a flag, as in Rust.

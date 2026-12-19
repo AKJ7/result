@@ -11,9 +11,12 @@
 #   2. the test matrix: GCC and Clang, each in debug, release, asan and cxx23, warnings as errors;
 #   3. the examples build and exit with 0, and the benchmarks build;
 #   4. the consumer project (consumer/) builds and runs;
-#   5. `cx doc` has no warnings;
-#   6. `cx semver-check` against the last published version (skipped for the first release);
-#   7. `cx publish --dry-run`, then with --publish: `cx publish` and the git tag.
+#   5. the headers in other configurations and their include cost (scripts/check-headers.sh),
+#      the GDB printers (scripts/check-debuggers.sh) and the module (scripts/check-module.sh),
+#      with GCC and Clang;
+#   6. `cx doc` has no warnings;
+#   7. `cx semver-check` against the last published version (skipped for the first release);
+#   8. `cx publish --dry-run`, then with --publish: `cx publish` and the git tag.
 
 set -euo pipefail
 
@@ -29,7 +32,7 @@ while [[ $# -gt 0 ]]; do
         shift
         ;;
     -h | --help)
-        sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
     *)
@@ -82,6 +85,14 @@ cx bench -- --benchmark_min_time=0.001s >/dev/null
 
 step "consumer project"
 (cd consumer && cx run -q)
+
+for cxx in g++ clang++; do
+    step "headers, debuggers and module: $cxx"
+    CXX=$cxx scripts/check-headers.sh
+    CXX=$cxx scripts/check-debuggers.sh
+    rm -rf target/module-check
+    CXX=$cxx scripts/check-module.sh
+done
 
 step "documentation"
 doc_log=$(cx doc --no-deps 2>&1)

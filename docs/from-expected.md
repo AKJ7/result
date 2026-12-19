@@ -31,6 +31,9 @@ std::expected<Lockfile, Error> parse(const toml::table& t) {
 }
 ```
 
+Code that can't use macros can return a failed `Result`'s error with
+`return std::move(r).propagate();`, the counterpart of `return std::unexpected(std::move(r).error());`.
+
 `co_await` works on a `std::expected` too, but only inside a coroutine that returns a `Result` (or
 `result::Option`): making a function that returns `std::expected` a coroutine is not allowed.
 

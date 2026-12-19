@@ -263,17 +263,17 @@ public:
     }
 
     /** @brief The outermost message; empty for a moved-from error. */
-    [[nodiscard]] std::string_view message() const noexcept {
+    [[nodiscard]] std::string_view message() const noexcept RESULT_LIFETIMEBOUND {
         return node_ ? std::string_view(node_->messages.front()) : std::string_view();
     }
 
     /** @brief Every message, outermost first: the contexts, then the original message. */
-    [[nodiscard]] std::span<const std::string> chain() const noexcept {
+    [[nodiscard]] std::span<const std::string> chain() const noexcept RESULT_LIFETIMEBOUND {
         return node_ ? std::span<const std::string>(node_->messages) : std::span<const std::string>();
     }
 
     /** @brief The innermost message: what went wrong first. */
-    [[nodiscard]] std::string_view root_cause() const noexcept {
+    [[nodiscard]] std::string_view root_cause() const noexcept RESULT_LIFETIMEBOUND {
         return node_ ? std::string_view(node_->messages.back()) : std::string_view();
     }
 
@@ -343,7 +343,7 @@ public:
      * @return the original, or `nullptr`. Works without RTTI.
      */
     template <class T>
-    [[nodiscard]] const T* downcast() const noexcept {
+    [[nodiscard]] const T* downcast() const noexcept RESULT_LIFETIMEBOUND {
         if (!node_ || node_->source_type != &detail::type_id<std::remove_cv_t<T>>::tag) {
             return nullptr;
         }
@@ -590,26 +590,3 @@ private:
     bool pretty_ = false;
 };
 /// @endcond
-
-/**
- * @def RESULT_ENSURE(cond, fmt, ...)
- * @brief Rust's `anyhow::ensure!`: returns `fail(fmt, ...)` from the enclosing function unless
- * `cond` holds.
- *
- * @code
- * RESULT_ENSURE(port > 0, "port {} is out of range", port);
- * RESULT_ENSURE(ok, ErrorKind::Usage, "unknown flag `{}`", flag);    // with a kind
- * @endcode
- */
-#define RESULT_ENSURE(cond, ...)                                                                                          \
-    do {                                                                                                                  \
-        if (!(cond)) {                                                                                                    \
-            return ::result::fail(__VA_ARGS__);                                                                           \
-        }                                                                                                                 \
-    } while (false)
-
-/**
- * @def RESULT_BAIL(fmt, ...)
- * @brief Rust's `anyhow::bail!`: returns `fail(fmt, ...)` from the enclosing function.
- */
-#define RESULT_BAIL(...) return ::result::fail(__VA_ARGS__)

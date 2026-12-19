@@ -1,0 +1,11 @@
+ok = Ok(3)
+err = Err("boom")
+unit = Ok(())
+ref = Ok(7)
+nested = Ok(Some(5))
+niche = Result(niche: (anonymous namespace)::Errc::denied)
+some = Some(4)
+none = None
+some_ref = Some(7)
+none_ref = None
+error = Error("outer: inner")

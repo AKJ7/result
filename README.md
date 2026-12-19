@@ -62,9 +62,33 @@ result = "^1"
 - A failed `unwrap`/`expect` panics with Rust's message: by default it throws
   `result::BadResultAccess`, or prints and aborts without exceptions (`RESULT_NO_EXCEPTIONS`).
   `result::set_panic_handler` installs your own.
-- `std::format("{}", r)` and `std::cout << r` print `Ok(3)` / `Err("boom")`. `Result`s compare
-  (every `Ok` is less than every `Err`), hash, and iterate as ranges of zero or one value.
-  `#define RESULT_NO_FORMAT` leaves `<format>` out, which halves the include cost.
+- `std::format("{}", r)` and `std::cout << r` print `Ok(3)` / `Err("boom")` (also into wide
+  strings and streams). `Result`s compare (every `Ok` is less than every `Err`), hash, and iterate
+  as ranges of zero or one value. `#define RESULT_NO_FORMAT` leaves `<format>` out, which halves
+  the include cost.
+- `std::move(r).propagate()` returns a failed `Result`'s error from a function with another value
+  type, without a macro.
+- `Option<T&>` is one pointer, and a `result::niche_traits<T>` specialization (a value of `T`
+  that never occurs) makes `Option<T>` and `Result<void, T>` as small as `T`, like Rust's niche
+  optimization.
+
+## Compilers, debuggers and modules
+
+- **Compilers:** GCC and Clang (C++20 and C++23) are tested on every change, on Linux and macOS;
+  MSVC builds the tests in C++20. `RESULT_TRY`, the expression form of `?`, needs GCC or Clang;
+  elsewhere it is a compile error that names `RESULT_TRY_ASSIGN`, `RESULT_TRY_VOID` and
+  `co_await`, which work everywhere.
+- **Debuggers:** `tools/gdb/result_printers.py`, `tools/lldb/result_formatters.py` and
+  `tools/natvis/result.natvis` show a `Result` as `Ok(3)`, an `Option` as `Some(3)` and an
+  `Error` as `Error("outer: inner")`. Load them with `source <path>` in `~/.gdbinit`,
+  `command script import <path>` in `~/.lldbinit`, or by adding the `.natvis` file to a Visual
+  Studio project.
+- **Lifetimes:** Clang's `-Wdangling` warns when a reference into a temporary outlives it, as in
+  `std::string_view m = make_error().message();`.
+- **Modules:** `modules/result.cppm` is the library as `import result;`. Add it to your build as
+  a module interface unit (with cx, copy it into your package's `src/`), and include
+  `<result/macros.hpp>` after the import for the macros (and `<coroutine>` before it for
+  `co_await`).
 
 More: `docs/rust-to-cpp.md` (every Rust item and its C++ spelling, `Option` and `Error` included)
 and `docs/from-expected.md` (for `std::expected` users).
@@ -104,5 +128,8 @@ $ cx test --profile cxx23          # C++23: the std::expected interop
 $ CXX=clang++ cx test --release --deny-warnings
 $ cx bench                         # Google Benchmark: Result vs error codes, exceptions, std::expected
 $ cx doc --no-deps --open
+$ scripts/check-headers.sh         # each header alone, no exceptions/RTTI/format, include cost
+$ scripts/check-debuggers.sh       # the GDB printers
+$ scripts/check-module.sh          # import result;
 $ scripts/release.sh               # every check before a release; --publish to publish
 ```

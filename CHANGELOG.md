@@ -23,6 +23,24 @@
 - `result::termination<E>`, to choose the output and exit status of an error returned from
   `main`, and `result::ExitCode` for `Result<ExitCode, E>`. `RESULT_MAIN` accepts functions
   returning `ExitCode`.
+- `Result::propagate()`: `Err(error)` from a failed `Result`, to return it from a function with
+  another value type.
+- Niche storage: `result::niche_traits<T>` makes `Option<T>` and `Result<void, T>` as small as
+  `T`; `Option<T&>` is one pointer.
+- `std::format(L"...")` and wide streams for `Result` and `Option`.
+- `<result/macros.hpp>` (the macros alone) and `modules/result.cppm`, the library as a C++20
+  module.
+- Debugger support: GDB printers, LLDB formatters and a Visual Studio `.natvis` file in `tools/`.
+- Clang warns (`-Wdangling`) about references into temporaries from `Error::message()`,
+  `Option::insert()` and the like.
+- Without GNU statement expressions (MSVC), `RESULT_TRY` is a compile error that names the
+  alternatives. `RESULT_HAS_STATEMENT_EXPRESSIONS` can be predefined.
+- CI on Linux, macOS and Windows, and `scripts/check-headers.sh`, `check-debuggers.sh` and
+  `check-module.sh`, which the release script runs.
+
+### Changed
+
+- `<result/coro.hpp>` includes `<result/option.hpp>`, for `Option` coroutines.
 
 ## 1.0.0 - 2026-12-18
 

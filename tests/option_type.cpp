@@ -58,7 +58,7 @@ TEST(OptionType, TriviallyCopyable) {
     static_assert(std::is_trivially_copyable_v<Option<int>>);
     static_assert(std::is_trivially_copyable_v<Option<int&>>);
     static_assert(!std::is_trivially_copyable_v<Option<std::string>>);
-    static_assert(sizeof(Option<int&>) == 2 * sizeof(void*));
+    static_assert(sizeof(Option<int&>) == sizeof(void*)); // the null pointer is None
 }
 
 TEST(OptionType, Constexpr) {

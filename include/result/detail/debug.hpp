@@ -230,4 +230,74 @@ template <class X>
     return out;
 }
 
+#if RESULT_HAS_FORMAT
+/** @brief Satisfied by types that `std::format(L"{}", x)` accepts. */
+template <class X>
+concept wide_formattable = std::semiregular<std::formatter<X, wchar_t>>;
+
+/** @brief Satisfied by the wide string types the wide `Debug` text quotes. */
+template <class X>
+concept wide_string_like = std::same_as<X, std::wstring> || std::same_as<X, std::wstring_view> ||
+                           std::same_as<std::decay_t<X>, const wchar_t*> || std::same_as<std::decay_t<X>, wchar_t*>;
+
+/** @brief Appends `x` to `out`, quoted and escaped for `Debug`, when it is a wide string or character. */
+inline void wide_quote_into(std::wstring& out, std::wstring_view text, wchar_t quote) {
+    out += quote;
+    for (wchar_t c : text) {
+        switch (c) {
+        case L'\t': out += L"\\t"; continue;
+        case L'\r': out += L"\\r"; continue;
+        case L'\n': out += L"\\n"; continue;
+        case L'\\': out += L"\\\\"; continue;
+        case L'\0': out += L"\\0"; continue;
+        default: break;
+        }
+        if (c == quote) {
+            out += L'\\';
+        }
+        out += c;
+    }
+    out += quote;
+}
+
+/**
+ * @brief Appends the wide `Debug` text of a payload to `out`: wide strings and characters quoted
+ * and escaped, `()` for `void`, anything else with its `std::formatter<X, wchar_t>` and the format
+ * spec `spec` (empty for `{}`).
+ *
+ * @tparam T the payload type, possibly a reference or `void`.
+ */
+template <class T, class Payload>
+void wide_debug_write_payload(std::wstring& out, const Payload& payload, std::wstring_view spec) {
+    using X = std::remove_cvref_t<T>;
+    if constexpr (std::is_void_v<T>) {
+        out += L"()";
+    } else if constexpr (std::same_as<X, wchar_t>) {
+        if (spec.empty()) {
+            wide_quote_into(out, std::wstring_view(&payload, 1), L'\'');
+            return;
+        }
+        std::wstring fmt = L"{:";
+        fmt += spec;
+        fmt += L'}';
+        out += std::vformat(fmt, std::make_wformat_args(payload));
+    } else if constexpr (wide_string_like<X>) {
+        if (spec.empty()) {
+            wide_quote_into(out, std::wstring_view(payload), L'"');
+            return;
+        }
+        const std::wstring_view view(payload);
+        std::wstring fmt = L"{:";
+        fmt += spec;
+        fmt += L'}';
+        out += std::vformat(fmt, std::make_wformat_args(view));
+    } else {
+        std::wstring fmt = L"{:";
+        fmt += spec;
+        fmt += L'}';
+        out += std::vformat(fmt, std::make_wformat_args(payload));
+    }
+}
+#endif
+
 } // namespace result::detail

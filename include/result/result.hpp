@@ -310,8 +310,12 @@ public:
         requires detail::in_place_constructible<T, Args&&...>
     constexpr explicit Result(InPlaceOk, Args&&... args) noexcept(std::is_nothrow_constructible_v<S, Args&&...> ||
                                                                   std::is_reference_v<T> || std::is_void_v<T>)
-        : ok_(true) {
-        detail::construct_payload<T>(std::addressof(val_), std::forward<Args>(args)...);
+        : flag_(true) {
+        if constexpr (std::is_void_v<T>) {
+            construct_void_ok();
+        } else {
+            detail::construct_payload<T>(std::addressof(val_), std::forward<Args>(args)...);
+        }
     }
 
     /**
@@ -323,7 +327,7 @@ public:
         requires detail::in_place_constructible<E, Args&&...>
     constexpr explicit Result(InPlaceErr, Args&&... args) noexcept(std::is_nothrow_constructible_v<F, Args&&...> ||
                                                                    std::is_reference_v<E>)
-        : ok_(false) {
+        : flag_(false) {
         detail::construct_payload<E>(std::addressof(err_), std::forward<Args>(args)...);
     }
 
@@ -336,7 +340,7 @@ public:
         requires(!std::is_void_v<T> && !std::is_void_v<U> && detail::payload_constructible<T, U &&>)
     constexpr explicit(!detail::payload_convertible<T, U&&>) Result(OkTag<U>&& tag) noexcept(
         std::is_nothrow_constructible_v<S, U&&> || std::is_reference_v<T>)
-        : ok_(true) {
+        : flag_(true) {
         detail::construct_payload<T>(std::addressof(val_), std::forward<U>(tag.value));
     }
 
@@ -350,15 +354,15 @@ public:
                  detail::payload_constructible<T, const U&>)
     constexpr explicit(!detail::payload_convertible<T, const U&>) Result(const OkTag<U>& tag) noexcept(
         std::is_nothrow_constructible_v<S, const U&> || std::is_reference_v<T>)
-        : ok_(true) {
+        : flag_(true) {
         detail::construct_payload<T>(std::addressof(val_), tag.value);
     }
 
     /** @brief Constructs the `Ok` of a `Result<void, E>` from `Ok()`. */
     constexpr Result(OkTag<void>) noexcept
         requires std::is_void_v<T>
-        : ok_(true) {
-        detail::construct_payload<T>(std::addressof(val_));
+        : flag_(true) {
+        construct_void_ok();
     }
 
     /**
@@ -369,7 +373,7 @@ public:
      */
     template <class G>
         requires detail::error_constructible<E, G&&>
-    constexpr explicit(!detail::error_convertible<E, G&&>) Result(ErrTag<G>&& tag) : ok_(false) {
+    constexpr explicit(!detail::error_convertible<E, G&&>) Result(ErrTag<G>&& tag) : flag_(false) {
         detail::construct_error<E>(std::addressof(err_), std::forward<G>(tag.value));
     }
 
@@ -381,7 +385,7 @@ public:
      */
     template <class G>
         requires(detail::keeps_lifetime<E, G> && detail::error_constructible<E, const G&>)
-    constexpr explicit(!detail::error_convertible<E, const G&>) Result(const ErrTag<G>& tag) : ok_(false) {
+    constexpr explicit(!detail::error_convertible<E, const G&>) Result(const ErrTag<G>& tag) : flag_(false) {
         detail::construct_error<E>(std::addressof(err_), tag.value);
     }
 
@@ -396,10 +400,10 @@ public:
                  detail::converts_error<E, G, const Result<U, G>&>)
     constexpr explicit(!detail::converts_payload_implicitly<T, U, const Result<U, G>&> ||
                        !detail::converts_error_implicitly<E, G, const Result<U, G>&>) Result(const Result<U, G>& other)
-        : ok_(other.ok_) {
-        if (other.ok_) {
+        : flag_(other.is_ok()) {
+        if (other.is_ok()) {
             if constexpr (std::is_void_v<T>) {
-                detail::construct_payload<T>(std::addressof(val_));
+                construct_void_ok();
             } else {
                 detail::construct_payload<T>(std::addressof(val_), Result<U, G>::value_of(other));
             }
@@ -419,10 +423,10 @@ public:
                  detail::converts_error<E, G, Result<U, G> &&>)
     constexpr explicit(!detail::converts_payload_implicitly<T, U, Result<U, G>&&> ||
                        !detail::converts_error_implicitly<E, G, Result<U, G>&&>) Result(Result<U, G>&& other)
-        : ok_(other.ok_) {
-        if (other.ok_) {
+        : flag_(other.is_ok()) {
+        if (other.is_ok()) {
             if constexpr (std::is_void_v<T>) {
-                detail::construct_payload<T>(std::addressof(val_));
+                construct_void_ok();
             } else {
                 detail::construct_payload<T>(std::addressof(val_), Result<U, G>::value_of(std::move(other)));
             }
@@ -440,8 +444,8 @@ public:
     constexpr Result(const Result& other) noexcept(std::is_nothrow_copy_constructible_v<S> &&
                                                    std::is_nothrow_copy_constructible_v<F>)
         requires detail::copy_constructible_pair<S, F>
-        : ok_(other.ok_) {
-        if (ok_) {
+        : flag_(other.is_ok()) {
+        if (is_ok()) {
             std::construct_at(std::addressof(val_), other.val_);
         } else {
             std::construct_at(std::addressof(err_), other.err_);
@@ -457,8 +461,8 @@ public:
     constexpr Result(Result&& other) noexcept(std::is_nothrow_move_constructible_v<S> &&
                                               std::is_nothrow_move_constructible_v<F>)
         requires detail::move_constructible_pair<S, F>
-        : ok_(other.ok_) {
-        if (ok_) {
+        : flag_(other.is_ok()) {
+        if (is_ok()) {
             std::construct_at(std::addressof(val_), std::move(other.val_));
         } else {
             std::construct_at(std::addressof(err_), std::move(other.err_));
@@ -554,10 +558,16 @@ public:
      * assert(x.is_ok());
      * @endcode
      */
-    [[nodiscard]] constexpr bool is_ok() const noexcept { return ok_; }
+    [[nodiscard]] constexpr bool is_ok() const noexcept {
+        if constexpr (niche_) {
+            return detail::niche_is_empty<E>(err_);
+        } else {
+            return flag_.value;
+        }
+    }
 
     /** @brief Whether this is an `Err`. */
-    [[nodiscard]] constexpr bool is_err() const noexcept { return !ok_; }
+    [[nodiscard]] constexpr bool is_err() const noexcept { return !is_ok(); }
 
     /**
      * @brief Whether this is an `Ok` whose value matches a predicate.
@@ -680,7 +690,7 @@ public:
                  (std::is_reference_v<T> || std::is_copy_constructible_v<T>))
     [[nodiscard]] constexpr std::conditional_t<std::is_reference_v<T>, T, std::remove_cv_t<T>> unwrap_or(
         U&& fallback) const& {
-        if (ok_) {
+        if (is_ok()) {
             return value_of(*this);
         }
         return static_cast<std::conditional_t<std::is_reference_v<T>, T, std::remove_cv_t<T>>>(std::forward<U>(fallback));
@@ -688,7 +698,7 @@ public:
     template <class U>
         requires(!std::is_void_v<T> && detail::payload_constructible<T, U &&>)
     [[nodiscard]] constexpr std::conditional_t<std::is_reference_v<T>, T, std::remove_cv_t<T>> unwrap_or(U&& fallback) && {
-        if (ok_) {
+        if (is_ok()) {
             return value_of(std::move(*this));
         }
         return static_cast<std::conditional_t<std::is_reference_v<T>, T, std::remove_cv_t<T>>>(std::forward<U>(fallback));
@@ -707,7 +717,7 @@ public:
         requires(!std::is_void_v<T> && std::is_invocable_v<Fn, detail::forward_like_t<const Result&, E>>)
     [[nodiscard]] constexpr std::conditional_t<std::is_reference_v<T>, T, std::remove_cv_t<T>> unwrap_or_else(
         Fn&& f) const& {
-        if (ok_) {
+        if (is_ok()) {
             return value_of(*this);
         }
         return std::invoke(std::forward<Fn>(f), error_of(*this));
@@ -716,7 +726,7 @@ public:
         requires(!std::is_void_v<T> && std::is_invocable_v<Fn, detail::forward_like_t<Result&&, E>>)
     [[nodiscard]] constexpr std::conditional_t<std::is_reference_v<T>, T, std::remove_cv_t<T>> unwrap_or_else(
         Fn&& f) && {
-        if (ok_) {
+        if (is_ok()) {
             return value_of(std::move(*this));
         }
         return std::invoke(std::forward<Fn>(f), error_of(std::move(*this)));
@@ -733,12 +743,12 @@ public:
         requires(!std::is_void_v<T> && !std::is_reference_v<T> && std::default_initializable<T> &&
                  std::is_copy_constructible_v<T>)
     {
-        return ok_ ? std::remove_cv_t<T>(value_of(*this)) : std::remove_cv_t<T>{};
+        return is_ok() ? std::remove_cv_t<T>(value_of(*this)) : std::remove_cv_t<T>{};
     }
     [[nodiscard]] constexpr std::remove_cv_t<T> unwrap_or_default() &&
         requires(!std::is_void_v<T> && !std::is_reference_v<T> && std::default_initializable<T>)
     {
-        return ok_ ? std::remove_cv_t<T>(value_of(std::move(*this))) : std::remove_cv_t<T>{};
+        return is_ok() ? std::remove_cv_t<T>(value_of(std::move(*this))) : std::remove_cv_t<T>{};
     }
     ///@}
 
@@ -857,6 +867,39 @@ public:
     ///@}
 
     /**
+     * @brief The error as an `Err(e)` tag, to return it from a function with another value type:
+     * `forward_error` without a macro.
+     *
+     * @code
+     * auto package = parse_entry(entry);
+     * if (package.is_err()) {
+     *     return std::move(package).propagate();    // converts to any Result<U, E>
+     * }
+     * @endcode
+     *
+     * Only on rvalues. Panics on an `Ok`, with ``called `Result::propagate()` on an `Ok` value``.
+     *
+     * @param location the caller's location, for the panic message.
+     * @return `Err(error)`, with the error moved out.
+     */
+    ///@{
+    [[nodiscard]] constexpr auto propagate(std::source_location location = std::source_location::current()) && {
+        if (is_ok()) {
+            detail::panic_with<T>("called `Result::propagate()` on an `Ok` value: ", val_for_debug(), location);
+        }
+        return Err(error_of(std::move(*this)));
+    }
+    [[nodiscard]] constexpr auto propagate(std::source_location location = std::source_location::current()) const&& {
+        if (is_ok()) {
+            detail::panic_with<T>("called `Result::propagate()` on an `Ok` value: ", val_for_debug(), location);
+        }
+        return Err(error_of(std::move(*this)));
+    }
+    void propagate() & = delete;
+    void propagate() const& = delete;
+    ///@}
+
+    /**
      * @brief The `Err` value, without checking that there is one.
      *
      * Calling it on an `Ok` is undefined behaviour. Builds without `NDEBUG` check it anyway and
@@ -971,7 +1014,7 @@ public:
     ///@{
     [[nodiscard]] constexpr Result<detail::as_ref_t<T>, detail::as_ref_t<E>> as_ref() const& noexcept {
         using R = Result<detail::as_ref_t<T>, detail::as_ref_t<E>>;
-        if (ok_) {
+        if (is_ok()) {
             if constexpr (std::is_void_v<T>) {
                 return R(in_place_ok);
             } else {
@@ -991,7 +1034,7 @@ public:
     ///@{
     [[nodiscard]] constexpr Result<detail::as_mut_t<T>, detail::as_mut_t<E>> as_mut() & noexcept {
         using R = Result<detail::as_mut_t<T>, detail::as_mut_t<E>>;
-        if (ok_) {
+        if (is_ok()) {
             if constexpr (std::is_void_v<T>) {
                 return R(in_place_ok);
             } else {
@@ -1023,7 +1066,7 @@ public:
     [[nodiscard]] constexpr auto as_deref() const& {
         using D = decltype(deref_traits<V>::deref(std::declval<const V&>()));
         using R = Result<D, detail::as_ref_t<E>>;
-        if (ok_) {
+        if (is_ok()) {
             return R(in_place_ok, deref_traits<V>::deref(static_cast<const V&>(value_of(*this))));
         }
         return R(in_place_err, error_of(*this));
@@ -1043,7 +1086,7 @@ public:
     [[nodiscard]] constexpr auto as_deref_mut() & {
         using D = decltype(deref_traits<V>::deref(std::declval<V&>()));
         using R = Result<D, detail::as_mut_t<E>>;
-        if (ok_) {
+        if (is_ok()) {
             return R(in_place_ok, deref_traits<V>::deref(static_cast<V&>(value_of(*this))));
         }
         return R(in_place_err, error_of(*this));
@@ -1332,14 +1375,14 @@ public:
     ///@{
     template <class U>
     constexpr Result<U, E> and_(Result<U, E> other) const& {
-        if (ok_) {
+        if (is_ok()) {
             return other;
         }
         return Result<U, E>(in_place_err, error_of(*this));
     }
     template <class U>
     constexpr Result<U, E> and_(Result<U, E> other) && {
-        if (ok_) {
+        if (is_ok()) {
             return other;
         }
         return Result<U, E>(in_place_err, error_of(std::move(*this)));
@@ -1394,7 +1437,7 @@ public:
     ///@{
     template <class G>
     constexpr Result<T, G> or_(Result<T, G> other) const& {
-        if (!ok_) {
+        if (!is_ok()) {
             return other;
         }
         if constexpr (std::is_void_v<T>) {
@@ -1405,7 +1448,7 @@ public:
     }
     template <class G>
     constexpr Result<T, G> or_(Result<T, G> other) && {
-        if (!ok_) {
+        if (!is_ok()) {
             return other;
         }
         if constexpr (std::is_void_v<T>) {
@@ -1482,7 +1525,7 @@ public:
     [[nodiscard]] constexpr Iter<std::remove_reference_t<T>> iter() const& noexcept
         requires(!std::is_void_v<T>)
     {
-        return Iter<std::remove_reference_t<T>>(ok_ ? std::addressof(value_of(*this)) : nullptr);
+        return Iter<std::remove_reference_t<T>>(is_ok() ? std::addressof(value_of(*this)) : nullptr);
     }
     void iter() const&& = delete;
     ///@}
@@ -1496,7 +1539,7 @@ public:
     [[nodiscard]] constexpr IterMut<std::remove_reference_t<T>> iter_mut() & noexcept
         requires(!std::is_void_v<T>)
     {
-        return IterMut<std::remove_reference_t<T>>(ok_ ? std::addressof(value_of(*this)) : nullptr);
+        return IterMut<std::remove_reference_t<T>>(is_ok() ? std::addressof(value_of(*this)) : nullptr);
     }
     void iter_mut() && = delete;
     ///@}
@@ -1528,15 +1571,15 @@ public:
      * @return a pointer to the value, or `nullptr` for an `Err`.
      */
     ///@{
-    [[nodiscard]] constexpr std::remove_reference_t<T>* begin() noexcept
+    [[nodiscard]] constexpr std::remove_reference_t<T>* begin() noexcept RESULT_LIFETIMEBOUND
         requires(!std::is_void_v<T>)
     {
-        return ok_ ? std::addressof(value_of(*this)) : nullptr;
+        return is_ok() ? std::addressof(value_of(*this)) : nullptr;
     }
-    [[nodiscard]] constexpr const std::remove_reference_t<T>* begin() const noexcept
+    [[nodiscard]] constexpr const std::remove_reference_t<T>* begin() const noexcept RESULT_LIFETIMEBOUND
         requires(!std::is_void_v<T>)
     {
-        return ok_ ? std::addressof(value_of(*this)) : nullptr;
+        return is_ok() ? std::addressof(value_of(*this)) : nullptr;
     }
     ///@}
 
@@ -1546,15 +1589,15 @@ public:
      * @return past the value, or `nullptr` for an `Err`.
      */
     ///@{
-    [[nodiscard]] constexpr std::remove_reference_t<T>* end() noexcept
+    [[nodiscard]] constexpr std::remove_reference_t<T>* end() noexcept RESULT_LIFETIMEBOUND
         requires(!std::is_void_v<T>)
     {
-        return ok_ ? std::addressof(value_of(*this)) + 1 : nullptr;
+        return is_ok() ? std::addressof(value_of(*this)) + 1 : nullptr;
     }
-    [[nodiscard]] constexpr const std::remove_reference_t<T>* end() const noexcept
+    [[nodiscard]] constexpr const std::remove_reference_t<T>* end() const noexcept RESULT_LIFETIMEBOUND
         requires(!std::is_void_v<T>)
     {
-        return ok_ ? std::addressof(value_of(*this)) + 1 : nullptr;
+        return is_ok() ? std::addressof(value_of(*this)) + 1 : nullptr;
     }
     ///@}
 
@@ -1600,7 +1643,7 @@ public:
     template <class U>
         requires(!std::is_void_v<T> && detail::weakly_equality_comparable<std::remove_reference_t<T>, U>)
     [[nodiscard]] constexpr bool contains(const U& x) const {
-        return ok_ && static_cast<bool>(value_of(*this) == x);
+        return is_ok() && static_cast<bool>(value_of(*this) == x);
     }
 
     /**
@@ -1611,14 +1654,14 @@ public:
     template <class G>
         requires detail::weakly_equality_comparable<std::remove_reference_t<E>, G>
     [[nodiscard]] constexpr bool contains_err(const G& e) const {
-        return !ok_ && static_cast<bool>(error_of(*this) == e);
+        return !is_ok() && static_cast<bool>(error_of(*this) == e);
     }
 
     /** @brief `std::expected`'s spelling of `is_ok()`. */
-    [[nodiscard]] constexpr bool has_value() const noexcept { return ok_; }
+    [[nodiscard]] constexpr bool has_value() const noexcept { return is_ok(); }
 
     /** @brief `std::expected`'s `if (r)`: whether this is an `Ok`. Prefer `is_ok()`. */
-    constexpr explicit operator bool() const noexcept { return ok_; }
+    constexpr explicit operator bool() const noexcept { return is_ok(); }
 
     /**
      * @brief `std::expected`'s spelling of `unwrap()`. It panics on an `Err` instead of throwing
@@ -1817,7 +1860,7 @@ public:
     template <class K>
         requires detail::kinded_error<E, K> && (!std::is_reference_v<E>)
     [[nodiscard]] constexpr Result with_kind(K kind) && {
-        if (ok_) {
+        if (is_ok()) {
             return std::move(*this);
         }
         return Result(in_place_err, std::move(err_).with_kind(kind));
@@ -1875,7 +1918,7 @@ public:
      */
     ///@{
     constexpr detail::extract_t<const Result&, T> unwrap_or_throw() const& {
-        if (!ok_) {
+        if (!is_ok()) {
             throw_error(error_of(*this));
         }
         if constexpr (!std::is_void_v<T>) {
@@ -1883,7 +1926,7 @@ public:
         }
     }
     constexpr detail::extract_t<Result&&, T> unwrap_or_throw() && {
-        if (!ok_) {
+        if (!is_ok()) {
             throw_error(error_of(std::move(*this)));
         }
         if constexpr (!std::is_void_v<T>) {
@@ -1898,7 +1941,8 @@ private:
         S val_;
         F err_;
     };
-    bool ok_;
+    static constexpr bool niche_ = std::is_void_v<T> && detail::has_niche<E>;
+    RESULT_DETAIL_NO_UNIQUE_ADDRESS detail::VariantFlag<!niche_> flag_;
 
     /** @brief The value of an `Ok`, qualified like `self`. Undefined for an `Err`. */
     template <class Self>
@@ -1912,8 +1956,21 @@ private:
         return detail::unwrap_stored<E, Self&&>(std::forward<Self>(self).err_);
     }
 
+    /** @brief Constructs the `Ok` of a `Result<void, E>`: an `Empty`, or `E`'s niche value. */
+    constexpr void construct_void_ok() noexcept {
+        if constexpr (niche_) {
+            std::construct_at(std::addressof(err_), detail::niche_empty<E>());
+        } else {
+            detail::construct_payload<T>(std::addressof(val_));
+        }
+    }
+
     constexpr void destroy() noexcept {
-        if (ok_) {
+        if constexpr (niche_) {
+            std::destroy_at(std::addressof(err_));
+            return;
+        }
+        if (is_ok()) {
             std::destroy_at(std::addressof(val_));
         } else {
             std::destroy_at(std::addressof(err_));
@@ -1952,22 +2009,23 @@ private:
 
     template <class Other>
     constexpr void assign_from(Other&& other) {
-        if (ok_ && other.ok_) {
+        static_assert(!niche_, "a niche-stored Result is trivially copyable");
+        if (is_ok() && other.is_ok()) {
             val_ = std::forward<Other>(other).val_;
-        } else if (!ok_ && !other.ok_) {
+        } else if (!is_ok() && !other.is_ok()) {
             err_ = std::forward<Other>(other).err_;
-        } else if (ok_) {
+        } else if (is_ok()) {
             reinit(err_, val_, std::forward<Other>(other).err_);
-            ok_ = false;
+            flag_.value = false;
         } else {
             reinit(val_, err_, std::forward<Other>(other).val_);
-            ok_ = true;
+            flag_.value = true;
         }
     }
 
     template <class Self, class Fn>
     static constexpr bool is_ok_and_impl(Self&& self, Fn&& f) {
-        if (!self.ok_) {
+        if (!self.is_ok()) {
             return false;
         }
         if constexpr (std::is_void_v<T>) {
@@ -1979,7 +2037,7 @@ private:
 
     template <class Self, class Fn>
     static constexpr bool is_err_and_impl(Self&& self, Fn&& f) {
-        if (self.ok_) {
+        if (self.is_ok()) {
             return false;
         }
         return static_cast<bool>(std::invoke(std::forward<Fn>(f), error_of(std::forward<Self>(self))));
@@ -1988,7 +2046,7 @@ private:
     template <class Self>
     static constexpr detail::extract_t<Self&&, T> expect_impl(Self&& self, std::string_view msg,
                                                               const std::source_location& location) {
-        if (!self.ok_) {
+        if (!self.is_ok()) {
             detail::panic_expect<E>(msg, error_of(self), location);
         }
         if constexpr (!std::is_void_v<T>) {
@@ -1998,7 +2056,7 @@ private:
 
     template <class Self>
     static constexpr detail::extract_t<Self&&, T> unwrap_impl(Self&& self, const std::source_location& location) {
-        if (!self.ok_) {
+        if (!self.is_ok()) {
             detail::panic_with<E>("called `Result::unwrap()` on an `Err` value: ", error_of(self), location);
         }
         if constexpr (!std::is_void_v<T>) {
@@ -2009,7 +2067,7 @@ private:
     template <class Self>
     static constexpr detail::extract_t<Self&&, T> unwrap_unchecked_impl(Self&& self,
                                                                         [[maybe_unused]] const std::source_location& location) {
-        if (!self.ok_) {
+        if (!self.is_ok()) {
 #ifndef NDEBUG
             detail::panic_with<E>("called `Result::unwrap_unchecked()` on an `Err` value: ", error_of(self), location);
 #else
@@ -2024,7 +2082,7 @@ private:
     template <class Self>
     static constexpr detail::extract_t<Self&&, E> expect_err_impl(Self&& self, std::string_view msg,
                                                                   const std::source_location& location) {
-        if (self.ok_) {
+        if (self.is_ok()) {
             detail::panic_expect<T>(msg, self.val_for_debug(), location);
         }
         return error_of(std::forward<Self>(self));
@@ -2032,7 +2090,7 @@ private:
 
     template <class Self>
     static constexpr detail::extract_t<Self&&, E> unwrap_err_impl(Self&& self, const std::source_location& location) {
-        if (self.ok_) {
+        if (self.is_ok()) {
             detail::panic_with<T>("called `Result::unwrap_err()` on an `Ok` value: ", self.val_for_debug(), location);
         }
         return error_of(std::forward<Self>(self));
@@ -2041,7 +2099,7 @@ private:
     template <class Self>
     static constexpr detail::extract_t<Self&&, E> unwrap_err_unchecked_impl(
         Self&& self, [[maybe_unused]] const std::source_location& location) {
-        if (self.ok_) {
+        if (self.is_ok()) {
 #ifndef NDEBUG
             detail::panic_with<T>("called `Result::unwrap_err_unchecked()` on an `Ok` value: ", self.val_for_debug(),
                                   location);
@@ -2063,7 +2121,7 @@ private:
 
     template <class Self>
     static constexpr detail::option_t<T> ok_impl(Self&& self) {
-        if (!self.ok_) {
+        if (!self.is_ok()) {
             return std::nullopt;
         }
         if constexpr (std::is_void_v<T>) {
@@ -2075,7 +2133,7 @@ private:
 
     template <class Self>
     static constexpr detail::option_t<E> err_impl(Self&& self) {
-        if (self.ok_) {
+        if (self.is_ok()) {
             return std::nullopt;
         }
         return detail::option_t<E>(std::in_place, error_of(std::forward<Self>(self)));
@@ -2084,7 +2142,7 @@ private:
     template <class Self>
     static constexpr auto transpose_impl(Self&& self) {
         using R = Result<typename T::value_type, E>;
-        if (!self.ok_) {
+        if (!self.is_ok()) {
             return std::optional<R>(std::in_place, in_place_err, error_of(std::forward<Self>(self)));
         }
         auto&& inner = value_of(std::forward<Self>(self));
@@ -2097,7 +2155,7 @@ private:
     template <class Self>
     static constexpr Result<std::remove_cvref_t<T>, E> cloned_impl(Self&& self) {
         using R = Result<std::remove_cvref_t<T>, E>;
-        if (self.ok_) {
+        if (self.is_ok()) {
             return R(in_place_ok, value_of(self));
         }
         return R(in_place_err, error_of(std::forward<Self>(self)));
@@ -2107,7 +2165,7 @@ private:
     static constexpr auto map_impl(Self&& self, Fn&& f) {
         using U = detail::invoke_payload_t<Fn, Self&&, T>;
         using R = Result<detail::mapped_t<Self&&, U>, E>;
-        if (!self.ok_) {
+        if (!self.is_ok()) {
             return R(in_place_err, error_of(std::forward<Self>(self)));
         }
         if constexpr (std::is_void_v<T> && std::is_void_v<U>) {
@@ -2128,7 +2186,7 @@ private:
         using G = std::invoke_result_t<Fn, detail::forward_like_t<Self&&, E>>;
         static_assert(!std::is_void_v<G>, "map_err: the function must return the new error, not void");
         using R = Result<T, detail::mapped_t<Self&&, G>>;
-        if (self.ok_) {
+        if (self.is_ok()) {
             if constexpr (std::is_void_v<T>) {
                 return R(in_place_ok);
             } else {
@@ -2152,7 +2210,7 @@ private:
         using Ret = detail::invoke_payload_t<Fn, Self&&, T>;
         static_assert(std::is_convertible_v<Ret, std::remove_cvref_t<U>>,
                       "map_or: the function must return the type of the fallback value");
-        if (!self.ok_) {
+        if (!self.is_ok()) {
             return std::forward<U>(fallback);
         }
         return call_with_value(std::forward<Self>(self), std::forward<Fn>(f));
@@ -2166,7 +2224,7 @@ private:
         static_assert(std::is_void_v<U> ||
                           std::is_convertible_v<std::invoke_result_t<D, detail::forward_like_t<Self&&, E>>, U>,
                       "map_or_else: the first function must return the type the second one returns");
-        if (!self.ok_) {
+        if (!self.is_ok()) {
             return static_cast<U>(std::invoke(std::forward<D>(fallback), error_of(std::forward<Self>(self))));
         }
         return static_cast<U>(call_with_value(std::forward<Self>(self), std::forward<Fn>(f)));
@@ -2177,7 +2235,7 @@ private:
         using U = std::remove_cvref_t<detail::invoke_payload_t<Fn, Self&&, T>>;
         static_assert(std::default_initializable<U>,
                       "map_or_default: the function's return type must be default-initializable");
-        if (!self.ok_) {
+        if (!self.is_ok()) {
             return U{};
         }
         return static_cast<U>(call_with_value(std::forward<Self>(self), std::forward<Fn>(f)));
@@ -2185,14 +2243,14 @@ private:
 
     template <class Fn>
     static constexpr void inspect_impl(const Result& self, Fn&& f) {
-        if (self.ok_) {
+        if (self.is_ok()) {
             call_with_value(self, std::forward<Fn>(f));
         }
     }
 
     template <class Fn>
     static constexpr void inspect_err_impl(const Result& self, Fn&& f) {
-        if (!self.ok_) {
+        if (!self.is_ok()) {
             std::invoke(std::forward<Fn>(f), error_of(self));
         }
     }
@@ -2205,7 +2263,7 @@ private:
             static_assert(std::is_same_v<std::remove_cvref_t<typename R::error_type>, std::remove_cvref_t<E>>,
                           "and_then: the function must return a Result with the same error type; convert the "
                           "error with map_err first");
-            if (!self.ok_) {
+            if (!self.is_ok()) {
                 return R(in_place_err, error_of(std::forward<Self>(self)));
             }
             return static_cast<R>(call_with_value(std::forward<Self>(self), std::forward<Fn>(f)));
@@ -2219,7 +2277,7 @@ private:
         if constexpr (detail::result_type<R>) {
             static_assert(std::is_same_v<std::remove_cvref_t<typename R::value_type>, std::remove_cvref_t<T>>,
                           "or_else: the function must return a Result with the same value type");
-            if (self.ok_) {
+            if (self.is_ok()) {
                 if constexpr (std::is_void_v<T>) {
                     return R(in_place_ok);
                 } else {
@@ -2235,7 +2293,7 @@ private:
         static_assert(std::is_same_v<std::remove_cvref_t<typename T::error_type>, std::remove_cvref_t<E>>,
                       "flatten: the inner Result must have the same error type as the outer one");
         using R = Result<typename T::value_type, E>;
-        if (!self.ok_) {
+        if (!self.is_ok()) {
             return R(in_place_err, error_of(std::forward<Self>(self)));
         }
         return R(value_of(std::forward<Self>(self)));
@@ -2250,7 +2308,7 @@ private:
         using A = detail::invoke_payload_t<OnOk, Self&&, T>;
         using B = std::invoke_result_t<OnErr, detail::forward_like_t<Self&&, E>>;
         if constexpr (std::is_void_v<A> && std::is_void_v<B>) {
-            if (self.ok_) {
+            if (self.is_ok()) {
                 call_with_value(std::forward<Self>(self), std::forward<OnOk>(on_ok));
             } else {
                 std::invoke(std::forward<OnErr>(on_err), error_of(std::forward<Self>(self)));
@@ -2259,7 +2317,7 @@ private:
             static_assert(requires { typename std::common_type_t<A, B>; },
                           "match: the two functions must return compatible types");
             using C = std::common_type_t<A, B>;
-            if (self.ok_) {
+            if (self.is_ok()) {
                 return static_cast<C>(call_with_value(std::forward<Self>(self), std::forward<OnOk>(on_ok)));
             }
             return static_cast<C>(std::invoke(std::forward<OnErr>(on_err), error_of(std::forward<Self>(self))));
@@ -2270,7 +2328,7 @@ private:
     static constexpr auto context_impl(Self&& self, Fn&& message) {
         using Traits = detail::context_traits<std::remove_cvref_t<E>>;
         using R = Result<T, typename Traits::error>;
-        if (self.ok_) {
+        if (self.is_ok()) {
             if constexpr (std::is_void_v<T>) {
                 return R(in_place_ok);
             } else {
@@ -2284,7 +2342,7 @@ private:
 #if defined(__cpp_lib_expected)
     template <class Self>
     static constexpr std::expected<T, E> to_expected_impl(Self&& self) {
-        if (!self.ok_) {
+        if (!self.is_ok()) {
             return std::expected<T, E>(std::unexpect, error_of(std::forward<Self>(self)));
         }
         if constexpr (std::is_void_v<T>) {
@@ -2314,8 +2372,8 @@ private:
     template <class Self>
     static constexpr auto into_iter_impl(Self&& self) {
         if constexpr (std::is_reference_v<T>) {
-            return IterMut<std::remove_reference_t<T>>(self.ok_ ? std::addressof(value_of(self)) : nullptr);
-        } else if (self.ok_) {
+            return IterMut<std::remove_reference_t<T>>(self.is_ok() ? std::addressof(value_of(self)) : nullptr);
+        } else if (self.is_ok()) {
             return IntoIter<T>(std::optional<T>(std::in_place, value_of(std::forward<Self>(self))));
         } else {
             return IntoIter<T>();
@@ -2536,6 +2594,69 @@ private:
     std::string_view spec_;
 };
 
+/**
+ * @brief Formats a `Result` into a wide string: `std::format(L"{}", r)` gives `Ok(3)` or
+ * `Err(L"boom")`'s text, `Err("boom")`.
+ *
+ * Each payload must have a `std::formatter<X, wchar_t>`; wide strings and characters are quoted.
+ * A non-empty spec is applied to the payload, as with `char`.
+ */
+template <class T, class E>
+    requires((std::is_void_v<T> || result::detail::wide_formattable<std::remove_cvref_t<T>>) &&
+             result::detail::wide_formattable<std::remove_cvref_t<E>>)
+struct std::formatter<result::Result<T, E>, wchar_t> {
+    /** @brief Reads the format spec, up to the closing brace. */
+    constexpr auto parse(std::wformat_parse_context& ctx) {
+        auto it = ctx.begin();
+        while (it != ctx.end() && *it != L'}') {
+            ++it;
+        }
+        spec_ = std::wstring_view(ctx.begin(), it);
+        if (spec_ == L"?") {
+            spec_ = {};
+        }
+        return it;
+    }
+
+    /** @brief Writes `r` to the output. */
+    template <class Context>
+    auto format(const result::Result<T, E>& r, Context& ctx) const {
+        std::wstring text;
+        if (r.is_ok()) {
+            text = L"Ok(";
+            if constexpr (std::is_void_v<T>) {
+                text += L"()";
+            } else {
+                result::detail::wide_debug_write_payload<T>(text, r.as_ref().unwrap_unchecked(), spec_);
+            }
+        } else {
+            text = L"Err(";
+            result::detail::wide_debug_write_payload<E>(text, r.as_ref().unwrap_err_unchecked(), spec_);
+        }
+        text += L')';
+        return std::copy(text.begin(), text.end(), ctx.out());
+    }
+
+private:
+    std::wstring_view spec_;
+};
+
+/**
+ * @brief Writes a `Result`'s wide `Debug` text to a wide stream.
+ *
+ * @param os the stream.
+ * @param r the `Result`.
+ * @return `os`.
+ */
+namespace result {
+template <class Traits, class T, class E>
+    requires std::semiregular<std::formatter<Result<T, E>, wchar_t>>
+std::basic_ostream<wchar_t, Traits>& operator<<(std::basic_ostream<wchar_t, Traits>& os, const Result<T, E>& r) {
+    const std::wstring text = std::format(L"{}", r);
+    return os << std::wstring_view(text);
+}
+} // namespace result
+
 #if defined(__cpp_lib_format_ranges)
 /** @brief A `Result` is a range of zero or one value, but formats as `Ok(..)`/`Err(..)`, not as a range. */
 template <class T, class E>
@@ -2547,101 +2668,4 @@ inline constexpr std::range_format std::format_kind<result::Result<T, E>> = std:
 #pragma GCC diagnostic pop
 #endif
 
-// --- the ? operator -----------------------------------------------------------------------------
-
-/** @cond RESULT_INTERNAL */
-#define RESULT_DETAIL_CHECK_RESULT(tmp)                                                                                   \
-    static_assert(::result::detail::tryable<decltype(tmp)>,                                                               \
-                  "RESULT_TRY needs a Result, std::expected, std::optional, result::Option or a type with a "             \
-                  "result::try_traits specialization")
-
-#define RESULT_DETAIL_RETURN_ERR(tmp)                                                                                     \
-    if (::result::detail::try_is_break(tmp)) {                                                                            \
-        return ::result::detail::try_residual(::std::move(tmp));                                                          \
-    }
-
-#define RESULT_DETAIL_TRY(tmp, ...)                                                                                       \
-    __extension__({                                                                                                       \
-        auto&& tmp = (__VA_ARGS__);                                                                                       \
-        RESULT_DETAIL_CHECK_RESULT(tmp);                                                                                  \
-        RESULT_DETAIL_RETURN_ERR(tmp)                                                                                     \
-        ::result::detail::try_continue(::std::move(tmp));                                                                 \
-    })
-
-#define RESULT_DETAIL_TRY_ASSIGN(tmp, decl, ...)                                                                          \
-    auto&& tmp = (__VA_ARGS__);                                                                                           \
-    RESULT_DETAIL_CHECK_RESULT(tmp);                                                                                      \
-    RESULT_DETAIL_RETURN_ERR(tmp)                                                                                         \
-    decl = ::result::detail::try_continue(::std::move(tmp))
-
-#define RESULT_DETAIL_TRY_VOID(tmp, ...)                                                                                  \
-    do {                                                                                                                  \
-        auto&& tmp = (__VA_ARGS__);                                                                                       \
-        RESULT_DETAIL_CHECK_RESULT(tmp);                                                                                  \
-        RESULT_DETAIL_RETURN_ERR(tmp)                                                                                     \
-    } while (false)
-/** @endcond */
-
-#if RESULT_HAS_STATEMENT_EXPRESSIONS
-/**
- * @def RESULT_TRY(expr)
- * @brief Rust's `?` operator: the `Ok` value of `expr`, or returns its error from the enclosing
- * function.
- *
- * `expr` may be a `Result`, a `std::expected`, a `std::optional`, a `result::Option` or any type
- * with a `result::try_traits` specialization. For a `Result` or a `std::expected`, the enclosing
- * function must return a `Result` (or, in C++23, a `std::expected`) whose error type can be built
- * from `expr`'s (directly, or through `error_from`); for an optional, an optional.
- *
- * @code
- * Result<Config, ConfigError> load(const std::filesystem::path& p) {
- *     auto text = RESULT_TRY(read_file(p));
- *     return Ok(parse(text));
- * }
- * @endcode
- *
- * It is an expression, so it can appear anywhere a value can. It uses GNU statement expressions,
- * so it is only available on GCC and Clang; `RESULT_TRY_ASSIGN` works everywhere. The value is
- * moved out of `expr`, also when `expr` names a variable. A reference value is copied; use
- * `RESULT_TRY_ASSIGN(auto& x, expr)` to keep the reference.
- */
-#define RESULT_TRY(...) RESULT_DETAIL_TRY(RESULT_DETAIL_CAT(result_try_, __COUNTER__), __VA_ARGS__)
-#endif
-
-/**
- * @def RESULT_TRY_ASSIGN(decl, expr)
- * @brief Rust's `let decl = expr?` statement: declares `decl` from the `Ok` value of `expr`, or
- * returns the error of `expr` from the enclosing function.
- *
- * @code
- * RESULT_TRY_ASSIGN(auto toml, parse_toml(text));
- * RESULT_TRY_ASSIGN(const User& user, find(users, id));
- * @endcode
- *
- * Works on every compiler, with the same operands as `RESULT_TRY`. It expands to several
- * statements, so it can't be the body of an `if` without braces.
- */
-#define RESULT_TRY_ASSIGN(decl, ...)                                                                                      \
-    RESULT_DETAIL_TRY_ASSIGN(RESULT_DETAIL_CAT(result_try_, __COUNTER__), decl, __VA_ARGS__)
-
-/**
- * @def RESULT_TRY_VOID(expr)
- * @brief Rust's `expr?` statement, for a result whose value isn't needed: returns the error of
- * `expr` from the enclosing function, if it has one.
- *
- * @code
- * RESULT_TRY_VOID(validate(config));
- * @endcode
- */
-#define RESULT_TRY_VOID(...) RESULT_DETAIL_TRY_VOID(RESULT_DETAIL_CAT(result_try_, __COUNTER__), __VA_ARGS__)
-
-#if defined(RESULT_SHORT_MACROS)
-#if RESULT_HAS_STATEMENT_EXPRESSIONS
-/** @brief `RESULT_TRY`, when `RESULT_SHORT_MACROS` is defined. */
-#define TRY(...) RESULT_TRY(__VA_ARGS__)
-#endif
-/** @brief `RESULT_TRY_ASSIGN`, when `RESULT_SHORT_MACROS` is defined. */
-#define TRY_ASSIGN(decl, ...) RESULT_TRY_ASSIGN(decl, __VA_ARGS__)
-/** @brief `RESULT_TRY_VOID`, when `RESULT_SHORT_MACROS` is defined. */
-#define TRY_VOID(...) RESULT_TRY_VOID(__VA_ARGS__)
-#endif
+#include "macros.hpp"

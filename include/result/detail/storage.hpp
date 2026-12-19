@@ -96,6 +96,52 @@ concept error_constructible = payload_constructible<E, Arg> || (!std::is_referen
 template <class E, class Arg>
 concept error_convertible = payload_convertible<E, Arg> || (!std::is_reference_v<E> && has_error_from<E, Arg>);
 
+/** @brief Whether `T` has a usable `niche_traits` specialization. */
+template <class T>
+concept has_niche = !std::is_reference_v<T> && std::is_trivially_copyable_v<T> && requires(const T& t) {
+    { niche_traits<T>::invalid() } -> std::convertible_to<T>;
+    { niche_traits<T>::is_invalid(t) } -> std::convertible_to<bool>;
+};
+
+/** @brief Whether the payload `T` (a reference, or a type with a niche) has a stored value meaning "empty". */
+template <class T>
+concept niche_payload = std::is_lvalue_reference_v<T> || has_niche<T>;
+
+/** @brief The stored form of payload `T` that means "empty": a null `RefBox`, or `niche_traits<T>::invalid()`. */
+template <class T>
+    requires niche_payload<T>
+[[nodiscard]] constexpr stored_t<T> niche_empty() noexcept {
+    if constexpr (std::is_reference_v<T>) {
+        return RefBox<T>{nullptr};
+    } else {
+        return static_cast<T>(niche_traits<T>::invalid());
+    }
+}
+
+/** @brief Whether a stored payload `T` is the "empty" value. */
+template <class T>
+    requires niche_payload<T>
+[[nodiscard]] constexpr bool niche_is_empty(const stored_t<T>& stored) noexcept {
+    if constexpr (std::is_reference_v<T>) {
+        return stored.ptr == nullptr;
+    } else {
+        return static_cast<bool>(niche_traits<T>::is_invalid(stored));
+    }
+}
+
+/**
+ * @brief The flag a `Result` or `Option` stores for its variant: a `bool`, or nothing when the
+ * payload's niche says it.
+ */
+template <bool Stored>
+struct VariantFlag {
+    bool value;
+};
+template <>
+struct VariantFlag<false> {
+    constexpr explicit VariantFlag(bool) noexcept {}
+};
+
 /**
  * @brief How `Result::context` turns an error `E` into an error that carries context: defined by
  * `<result/error.hpp>` (`using error = ...; static error convert(E)`). Empty here, which leaves

@@ -112,10 +112,12 @@ public:
     // --- construction ---------------------------------------------------------------------------
 
     /** @brief A `None`. */
-    constexpr Option() noexcept : none_(), some_(false) {}
+    constexpr Option() noexcept : none_(), flag_(false) { init_none(); }
 
     /** @brief A `None`, from `None` or `std::nullopt`. */
-    constexpr Option(std::nullopt_t) noexcept : none_(), some_(false) {} // NOLINT(google-explicit-constructor)
+    constexpr Option(std::nullopt_t) noexcept : none_(), flag_(false) { // NOLINT(google-explicit-constructor)
+        init_none();
+    }
 
     /**
      * @brief A `Some`, with the value built in place from `args`.
@@ -126,7 +128,7 @@ public:
         requires detail::in_place_constructible<T, Args&&...>
     constexpr explicit Option(std::in_place_t, Args&&... args) noexcept(std::is_nothrow_constructible_v<S, Args&&...> ||
                                                                         std::is_reference_v<T>)
-        : some_(true) {
+        : flag_(true) {
         detail::construct_payload<T>(std::addressof(val_), std::forward<Args>(args)...);
     }
 
@@ -143,7 +145,7 @@ public:
                  detail::payload_constructible<T, U &&>)
     constexpr explicit(!detail::payload_convertible<T, U&&>) Option(U&& value) noexcept(
         std::is_nothrow_constructible_v<S, U&&> || std::is_reference_v<T>)
-        : some_(true) {
+        : flag_(true) {
         detail::construct_payload<T>(std::addressof(val_), std::forward<U>(value));
     }
 
@@ -154,9 +156,11 @@ public:
                  !detail::constructible_from_wrapper<T, Option<U>>)
     constexpr explicit(!detail::payload_convertible<T, detail::forward_like_t<const Option<U>&, U>>)
         Option(const Option<U>& other)
-        : some_(other.some_) {
-        if (some_) {
+        : flag_(other.is_some()) {
+        if (other.is_some()) {
             detail::construct_payload<T>(std::addressof(val_), Option<U>::value_of(other));
+        } else {
+            init_none();
         }
     }
 
@@ -167,9 +171,11 @@ public:
                  !detail::constructible_from_wrapper<T, Option<U>>)
     constexpr explicit(!detail::payload_convertible<T, detail::forward_like_t<Option<U>&&, U>>)
         Option(Option<U>&& other)
-        : some_(other.some_) {
-        if (some_) {
+        : flag_(other.is_some()) {
+        if (other.is_some()) {
             detail::construct_payload<T>(std::addressof(val_), Option<U>::value_of(std::move(other)));
+        } else {
+            init_none();
         }
     }
 
@@ -177,10 +183,11 @@ public:
     template <class U>
         requires(!std::is_reference_v<T> && std::is_constructible_v<T, const U&> &&
                  !detail::constructible_from_wrapper<T, std::optional<U>>)
-    constexpr explicit(!std::is_convertible_v<const U&, T>) Option(const std::optional<U>& other) : some_(false) {
+    constexpr explicit(!std::is_convertible_v<const U&, T>) Option(const std::optional<U>& other) : flag_(other.has_value()) {
         if (other.has_value()) {
             std::construct_at(std::addressof(val_), *other);
-            some_ = true;
+        } else {
+            init_none();
         }
     }
 
@@ -188,10 +195,11 @@ public:
     template <class U>
         requires(!std::is_reference_v<T> && std::is_constructible_v<T, U &&> &&
                  !detail::constructible_from_wrapper<T, std::optional<U>>)
-    constexpr explicit(!std::is_convertible_v<U&&, T>) Option(std::optional<U>&& other) : some_(false) {
+    constexpr explicit(!std::is_convertible_v<U&&, T>) Option(std::optional<U>&& other) : flag_(other.has_value()) {
         if (other.has_value()) {
             std::construct_at(std::addressof(val_), *std::move(other));
-            some_ = true;
+        } else {
+            init_none();
         }
     }
 
@@ -203,8 +211,8 @@ public:
     /** @brief Copies `other`. */
     constexpr Option(const Option& other) noexcept(std::is_nothrow_copy_constructible_v<S>)
         requires detail::copy_constructible_pair<S, detail::Empty>
-        : some_(other.some_) {
-        if (some_) {
+: flag_(other.is_some()) {
+        if (is_some()) {
             std::construct_at(std::addressof(val_), other.val_);
         }
     }
@@ -217,8 +225,8 @@ public:
     /** @brief Moves `other`, which stays `Some` with a moved-from value. */
     constexpr Option(Option&& other) noexcept(std::is_nothrow_move_constructible_v<S>)
         requires detail::move_constructible_pair<S, detail::Empty>
-        : some_(other.some_) {
-        if (some_) {
+: flag_(other.is_some()) {
+        if (is_some()) {
             std::construct_at(std::addressof(val_), std::move(other.val_));
         }
     }
@@ -264,14 +272,14 @@ public:
                  !std::is_same_v<std::remove_cvref_t<U>, std::nullopt_t> && detail::payload_constructible<T, U &&>)
     constexpr Option& operator=(U&& value) {
         if constexpr (!std::is_reference_v<T> && std::is_assignable_v<T&, U&&>) {
-            if (some_) {
+            if (is_some()) {
                 val_ = std::forward<U>(value);
                 return *this;
             }
         }
         reset();
         detail::construct_payload<T>(std::addressof(val_), std::forward<U>(value));
-        some_ = true;
+        set_some();
         return *this;
     }
 
@@ -304,16 +312,22 @@ public:
     // --- querying -------------------------------------------------------------------------------
 
     /** @brief Whether this is a `Some`. */
-    [[nodiscard]] constexpr bool is_some() const noexcept { return some_; }
+    [[nodiscard]] constexpr bool is_some() const noexcept {
+        if constexpr (niche_) {
+            return !detail::niche_is_empty<T>(val_);
+        } else {
+            return flag_.value;
+        }
+    }
 
     /** @brief Whether this is `None`. */
-    [[nodiscard]] constexpr bool is_none() const noexcept { return !some_; }
+    [[nodiscard]] constexpr bool is_none() const noexcept { return !is_some(); }
 
     /** @brief `std::optional`'s spelling of `is_some()`. */
-    [[nodiscard]] constexpr bool has_value() const noexcept { return some_; }
+    [[nodiscard]] constexpr bool has_value() const noexcept { return is_some(); }
 
     /** @brief `is_some()`, for `if (opt)`. */
-    constexpr explicit operator bool() const noexcept { return some_; }
+    constexpr explicit operator bool() const noexcept { return is_some(); }
 
     /**
      * @brief Whether this is a `Some` whose value matches a predicate.
@@ -324,19 +338,19 @@ public:
     ///@{
     template <class Fn>
     [[nodiscard]] constexpr bool is_some_and(Fn&& f) & {
-        return some_ && static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(*this)));
+        return is_some() && static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(*this)));
     }
     template <class Fn>
     [[nodiscard]] constexpr bool is_some_and(Fn&& f) const& {
-        return some_ && static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(*this)));
+        return is_some() && static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(*this)));
     }
     template <class Fn>
     [[nodiscard]] constexpr bool is_some_and(Fn&& f) && {
-        return some_ && static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(std::move(*this))));
+        return is_some() && static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(std::move(*this))));
     }
     template <class Fn>
     [[nodiscard]] constexpr bool is_some_and(Fn&& f) const&& {
-        return some_ && static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(std::move(*this))));
+        return is_some() && static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(std::move(*this))));
     }
     ///@}
 
@@ -349,19 +363,19 @@ public:
     ///@{
     template <class Fn>
     [[nodiscard]] constexpr bool is_none_or(Fn&& f) & {
-        return !some_ || static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(*this)));
+        return !is_some() || static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(*this)));
     }
     template <class Fn>
     [[nodiscard]] constexpr bool is_none_or(Fn&& f) const& {
-        return !some_ || static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(*this)));
+        return !is_some() || static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(*this)));
     }
     template <class Fn>
     [[nodiscard]] constexpr bool is_none_or(Fn&& f) && {
-        return !some_ || static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(std::move(*this))));
+        return !is_some() || static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(std::move(*this))));
     }
     template <class Fn>
     [[nodiscard]] constexpr bool is_none_or(Fn&& f) const&& {
-        return !some_ || static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(std::move(*this))));
+        return !is_some() || static_cast<bool>(std::invoke(std::forward<Fn>(f), value_of(std::move(*this))));
     }
     ///@}
 
@@ -370,7 +384,7 @@ public:
     /** @brief An `Option` of a `const` reference to the value: Rust's `as_ref()`. */
     ///@{
     [[nodiscard]] constexpr Option<const V&> as_ref() const& noexcept {
-        return some_ ? Option<const V&>(std::in_place, value_of(*this)) : Option<const V&>();
+        return is_some() ? Option<const V&>(std::in_place, value_of(*this)) : Option<const V&>();
     }
     void as_ref() const&& = delete;
     ///@}
@@ -378,7 +392,7 @@ public:
     /** @brief An `Option` of a mutable reference to the value: Rust's `as_mut()`. */
     ///@{
     [[nodiscard]] constexpr Option<V&> as_mut() & noexcept {
-        return some_ ? Option<V&>(std::in_place, value_of(*this)) : Option<V&>();
+        return is_some() ? Option<V&>(std::in_place, value_of(*this)) : Option<V&>();
     }
     void as_mut() && = delete;
     ///@}
@@ -392,7 +406,7 @@ public:
         requires detail::derefable<W>
     [[nodiscard]] constexpr auto as_deref() const& {
         using D = decltype(deref_traits<W>::deref(std::declval<const W&>()));
-        return some_ ? Option<D>(std::in_place, deref_traits<W>::deref(static_cast<const W&>(value_of(*this))))
+        return is_some() ? Option<D>(std::in_place, deref_traits<W>::deref(static_cast<const W&>(value_of(*this))))
                      : Option<D>();
     }
     void as_deref() const&& = delete;
@@ -404,7 +418,7 @@ public:
         requires(!std::is_const_v<W> && detail::derefable_mut<W>)
     [[nodiscard]] constexpr auto as_deref_mut() & {
         using D = decltype(deref_traits<W>::deref(std::declval<W&>()));
-        return some_ ? Option<D>(std::in_place, deref_traits<W>::deref(static_cast<W&>(value_of(*this))))
+        return is_some() ? Option<D>(std::in_place, deref_traits<W>::deref(static_cast<W&>(value_of(*this))))
                      : Option<D>();
     }
     void as_deref_mut() && = delete;
@@ -540,12 +554,12 @@ public:
     template <class U>
         requires detail::payload_constructible<T, U&&> && (std::is_reference_v<T> || std::is_copy_constructible_v<T>)
     [[nodiscard]] constexpr Out unwrap_or(U&& fallback) const& {
-        return some_ ? Out(value_of(*this)) : static_cast<Out>(std::forward<U>(fallback));
+        return is_some() ? Out(value_of(*this)) : static_cast<Out>(std::forward<U>(fallback));
     }
     template <class U>
         requires detail::payload_constructible<T, U&&>
     [[nodiscard]] constexpr Out unwrap_or(U&& fallback) && {
-        if (some_) {
+        if (is_some()) {
             return value_of(std::move(*this));
         }
         return static_cast<Out>(std::forward<U>(fallback));
@@ -574,7 +588,7 @@ public:
     template <class Fn>
         requires std::is_invocable_v<Fn>
     [[nodiscard]] constexpr Out unwrap_or_else(Fn&& f) const& {
-        if (some_) {
+        if (is_some()) {
             return value_of(*this);
         }
         return std::invoke(std::forward<Fn>(f));
@@ -582,7 +596,7 @@ public:
     template <class Fn>
         requires std::is_invocable_v<Fn>
     [[nodiscard]] constexpr Out unwrap_or_else(Fn&& f) && {
-        if (some_) {
+        if (is_some()) {
             return value_of(std::move(*this));
         }
         return std::invoke(std::forward<Fn>(f));
@@ -594,12 +608,12 @@ public:
     [[nodiscard]] constexpr std::remove_cv_t<T> unwrap_or_default() const&
         requires(!std::is_reference_v<T> && std::default_initializable<T> && std::is_copy_constructible_v<T>)
     {
-        return some_ ? std::remove_cv_t<T>(value_of(*this)) : std::remove_cv_t<T>{};
+        return is_some() ? std::remove_cv_t<T>(value_of(*this)) : std::remove_cv_t<T>{};
     }
     [[nodiscard]] constexpr std::remove_cv_t<T> unwrap_or_default() &&
         requires(!std::is_reference_v<T> && std::default_initializable<T>)
     {
-        return some_ ? std::remove_cv_t<T>(value_of(std::move(*this))) : std::remove_cv_t<T>{};
+        return is_some() ? std::remove_cv_t<T>(value_of(std::move(*this))) : std::remove_cv_t<T>{};
     }
     ///@}
 
@@ -687,17 +701,17 @@ public:
     ///@{
     template <class U, class Fn>
     [[nodiscard]] constexpr std::remove_cvref_t<U> map_or(U&& fallback, Fn&& f) & {
-        return some_ ? std::remove_cvref_t<U>(std::invoke(std::forward<Fn>(f), value_of(*this)))
+        return is_some() ? std::remove_cvref_t<U>(std::invoke(std::forward<Fn>(f), value_of(*this)))
                      : std::remove_cvref_t<U>(std::forward<U>(fallback));
     }
     template <class U, class Fn>
     [[nodiscard]] constexpr std::remove_cvref_t<U> map_or(U&& fallback, Fn&& f) const& {
-        return some_ ? std::remove_cvref_t<U>(std::invoke(std::forward<Fn>(f), value_of(*this)))
+        return is_some() ? std::remove_cvref_t<U>(std::invoke(std::forward<Fn>(f), value_of(*this)))
                      : std::remove_cvref_t<U>(std::forward<U>(fallback));
     }
     template <class U, class Fn>
     [[nodiscard]] constexpr std::remove_cvref_t<U> map_or(U&& fallback, Fn&& f) && {
-        return some_ ? std::remove_cvref_t<U>(std::invoke(std::forward<Fn>(f), value_of(std::move(*this))))
+        return is_some() ? std::remove_cvref_t<U>(std::invoke(std::forward<Fn>(f), value_of(std::move(*this))))
                      : std::remove_cvref_t<U>(std::forward<U>(fallback));
     }
     ///@}
@@ -714,7 +728,7 @@ public:
         requires std::is_invocable_v<D> && std::is_invocable_v<Fn, detail::forward_like_t<const Option&, T>>
     [[nodiscard]] constexpr auto map_or_else(D&& fallback, Fn&& f) const& {
         using U = std::remove_cvref_t<std::invoke_result_t<Fn, detail::forward_like_t<const Option&, T>>>;
-        if (some_) {
+        if (is_some()) {
             return static_cast<U>(std::invoke(std::forward<Fn>(f), value_of(*this)));
         }
         return static_cast<U>(std::invoke(std::forward<D>(fallback)));
@@ -723,7 +737,7 @@ public:
         requires std::is_invocable_v<D> && std::is_invocable_v<Fn, detail::forward_like_t<Option&&, T>>
     [[nodiscard]] constexpr auto map_or_else(D&& fallback, Fn&& f) && {
         using U = std::remove_cvref_t<std::invoke_result_t<Fn, detail::forward_like_t<Option&&, T>>>;
-        if (some_) {
+        if (is_some()) {
             return static_cast<U>(std::invoke(std::forward<Fn>(f), value_of(std::move(*this))));
         }
         return static_cast<U>(std::invoke(std::forward<D>(fallback)));
@@ -736,13 +750,13 @@ public:
         requires std::is_invocable_v<Fn, detail::forward_like_t<const Option&, T>>
     [[nodiscard]] constexpr auto map_or_default(Fn&& f) const& {
         using U = std::remove_cvref_t<std::invoke_result_t<Fn, detail::forward_like_t<const Option&, T>>>;
-        return some_ ? static_cast<U>(std::invoke(std::forward<Fn>(f), value_of(*this))) : U{};
+        return is_some() ? static_cast<U>(std::invoke(std::forward<Fn>(f), value_of(*this))) : U{};
     }
     template <class Fn>
         requires std::is_invocable_v<Fn, detail::forward_like_t<Option&&, T>>
     [[nodiscard]] constexpr auto map_or_default(Fn&& f) && {
         using U = std::remove_cvref_t<std::invoke_result_t<Fn, detail::forward_like_t<Option&&, T>>>;
-        return some_ ? static_cast<U>(std::invoke(std::forward<Fn>(f), value_of(std::move(*this)))) : U{};
+        return is_some() ? static_cast<U>(std::invoke(std::forward<Fn>(f), value_of(std::move(*this)))) : U{};
     }
     ///@}
 
@@ -756,12 +770,12 @@ public:
     template <class G>
     [[nodiscard]] constexpr Result<T, std::unwrap_ref_decay_t<G>> ok_or(G&& error) const& {
         using R = Result<T, std::unwrap_ref_decay_t<G>>;
-        return some_ ? R(in_place_ok, value_of(*this)) : R(Err(std::forward<G>(error)));
+        return is_some() ? R(in_place_ok, value_of(*this)) : R(Err(std::forward<G>(error)));
     }
     template <class G>
     [[nodiscard]] constexpr Result<T, std::unwrap_ref_decay_t<G>> ok_or(G&& error) && {
         using R = Result<T, std::unwrap_ref_decay_t<G>>;
-        return some_ ? R(in_place_ok, value_of(std::move(*this))) : R(Err(std::forward<G>(error)));
+        return is_some() ? R(in_place_ok, value_of(std::move(*this))) : R(Err(std::forward<G>(error)));
     }
     ///@}
 
@@ -776,13 +790,13 @@ public:
         requires std::is_invocable_v<Fn>
     [[nodiscard]] constexpr auto ok_or_else(Fn&& f) const& {
         using R = Result<T, std::remove_cvref_t<std::invoke_result_t<Fn>>>;
-        return some_ ? R(in_place_ok, value_of(*this)) : R(in_place_err, std::invoke(std::forward<Fn>(f)));
+        return is_some() ? R(in_place_ok, value_of(*this)) : R(in_place_err, std::invoke(std::forward<Fn>(f)));
     }
     template <class Fn>
         requires std::is_invocable_v<Fn>
     [[nodiscard]] constexpr auto ok_or_else(Fn&& f) && {
         using R = Result<T, std::remove_cvref_t<std::invoke_result_t<Fn>>>;
-        return some_ ? R(in_place_ok, value_of(std::move(*this))) : R(in_place_err, std::invoke(std::forward<Fn>(f)));
+        return is_some() ? R(in_place_ok, value_of(std::move(*this))) : R(in_place_err, std::invoke(std::forward<Fn>(f)));
     }
     ///@}
 
@@ -794,7 +808,7 @@ public:
      */
     template <class U>
     [[nodiscard]] constexpr Option<U> and_(Option<U> other) const {
-        return some_ ? std::move(other) : Option<U>();
+        return is_some() ? std::move(other) : Option<U>();
     }
 
     /**
@@ -837,7 +851,7 @@ public:
     template <class Fn>
         requires std::is_invocable_v<Fn, const V&> && std::is_copy_constructible_v<S>
     [[nodiscard]] constexpr Option filter(Fn&& pred) const& {
-        if (some_ && static_cast<bool>(std::invoke(std::forward<Fn>(pred), std::as_const(value_of(*this))))) {
+        if (is_some() && static_cast<bool>(std::invoke(std::forward<Fn>(pred), std::as_const(value_of(*this))))) {
             return *this;
         }
         return Option();
@@ -845,7 +859,7 @@ public:
     template <class Fn>
         requires std::is_invocable_v<Fn, const V&>
     [[nodiscard]] constexpr Option filter(Fn&& pred) && {
-        if (some_ && static_cast<bool>(std::invoke(std::forward<Fn>(pred), std::as_const(value_of(*this))))) {
+        if (is_some() && static_cast<bool>(std::invoke(std::forward<Fn>(pred), std::as_const(value_of(*this))))) {
             return std::move(*this);
         }
         return Option();
@@ -861,9 +875,9 @@ public:
     [[nodiscard]] constexpr Option or_(Option other) const&
         requires std::is_copy_constructible_v<S>
     {
-        return some_ ? *this : other;
+        return is_some() ? *this : other;
     }
-    [[nodiscard]] constexpr Option or_(Option other) && { return some_ ? std::move(*this) : std::move(other); }
+    [[nodiscard]] constexpr Option or_(Option other) && { return is_some() ? std::move(*this) : std::move(other); }
     ///@}
 
     /**
@@ -875,7 +889,7 @@ public:
     template <class Fn>
         requires std::is_invocable_v<Fn> && std::is_copy_constructible_v<S>
     [[nodiscard]] constexpr Option or_else(Fn&& f) const& {
-        if (some_) {
+        if (is_some()) {
             return *this;
         }
         return static_cast<Option>(std::invoke(std::forward<Fn>(f)));
@@ -883,7 +897,7 @@ public:
     template <class Fn>
         requires std::is_invocable_v<Fn>
     [[nodiscard]] constexpr Option or_else(Fn&& f) && {
-        if (some_) {
+        if (is_some()) {
             return std::move(*this);
         }
         return static_cast<Option>(std::invoke(std::forward<Fn>(f)));
@@ -898,16 +912,16 @@ public:
     [[nodiscard]] constexpr Option xor_(Option other) const&
         requires std::is_copy_constructible_v<S>
     {
-        if (some_ && !other.some_) {
+        if (is_some() && !other.is_some()) {
             return *this;
         }
-        return !some_ && other.some_ ? std::move(other) : Option();
+        return !is_some() && other.is_some() ? std::move(other) : Option();
     }
     [[nodiscard]] constexpr Option xor_(Option other) && {
-        if (some_ && !other.some_) {
+        if (is_some() && !other.is_some()) {
             return std::move(*this);
         }
-        return !some_ && other.some_ ? std::move(other) : Option();
+        return !is_some() && other.is_some() ? std::move(other) : Option();
     }
     ///@}
 
@@ -921,7 +935,7 @@ public:
     template <class U>
     [[nodiscard]] constexpr Option<std::pair<Out, U>> zip(Option<U> other) const& {
         using P = std::pair<Out, U>;
-        if (some_ && other.some_) {
+        if (is_some() && other.is_some()) {
             return Option<P>(std::in_place, value_of(*this), Option<U>::value_of(std::move(other)));
         }
         return Option<P>();
@@ -929,7 +943,7 @@ public:
     template <class U>
     [[nodiscard]] constexpr Option<std::pair<Out, U>> zip(Option<U> other) && {
         using P = std::pair<Out, U>;
-        if (some_ && other.some_) {
+        if (is_some() && other.is_some()) {
             return Option<P>(std::in_place, value_of(std::move(*this)), Option<U>::value_of(std::move(other)));
         }
         return Option<P>();
@@ -969,7 +983,7 @@ public:
         requires requires { typename V::first_type; typename V::second_type; }
     {
         using R = std::pair<Option<typename V::first_type>, Option<typename V::second_type>>;
-        if (!some_) {
+        if (!is_some()) {
             return R();
         }
         const V& p = value_of(*this);
@@ -980,7 +994,7 @@ public:
         requires requires { typename V::first_type; typename V::second_type; }
     {
         using R = std::pair<Option<typename V::first_type>, Option<typename V::second_type>>;
-        if (!some_) {
+        if (!is_some()) {
             return R();
         }
         auto&& p = value_of(std::move(*this));
@@ -993,14 +1007,14 @@ public:
     [[nodiscard]] constexpr Option<std::remove_cv_t<V>> copied() const
         requires std::is_reference_v<T> && std::is_trivially_copyable_v<V>
     {
-        return some_ ? Option<std::remove_cv_t<V>>(std::in_place, value_of(*this)) : Option<std::remove_cv_t<V>>();
+        return is_some() ? Option<std::remove_cv_t<V>>(std::in_place, value_of(*this)) : Option<std::remove_cv_t<V>>();
     }
 
     /** @brief Copies the referenced value of an `Option<X&>`: Rust's `cloned()`. */
     [[nodiscard]] constexpr Option<std::remove_cv_t<V>> cloned() const
         requires std::is_reference_v<T> && std::is_copy_constructible_v<V>
     {
-        return some_ ? Option<std::remove_cv_t<V>>(std::in_place, value_of(*this)) : Option<std::remove_cv_t<V>>();
+        return is_some() ? Option<std::remove_cv_t<V>>(std::in_place, value_of(*this)) : Option<std::remove_cv_t<V>>();
     }
 
     /**
@@ -1026,12 +1040,12 @@ public:
     [[nodiscard]] constexpr T flatten() const&
         requires(!std::is_reference_v<T> && detail::option_type<T>)
     {
-        return some_ ? T(value_of(*this)) : T();
+        return is_some() ? T(value_of(*this)) : T();
     }
     [[nodiscard]] constexpr T flatten() &&
         requires(!std::is_reference_v<T> && detail::option_type<T>)
     {
-        return some_ ? T(value_of(std::move(*this))) : T();
+        return is_some() ? T(value_of(std::move(*this))) : T();
     }
     ///@}
 
@@ -1043,30 +1057,30 @@ public:
      */
     template <class U>
         requires detail::payload_constructible<T, U&&>
-    constexpr V& insert(U&& value) {
+    constexpr V& insert(U&& value) RESULT_LIFETIMEBOUND {
         reset();
         detail::construct_payload<T>(std::addressof(val_), std::forward<U>(value));
-        some_ = true;
+        set_some();
         return value_of(*this);
     }
 
     /** @brief The value, after storing `value` if this was `None`: Rust's `get_or_insert()`. */
     template <class U>
         requires detail::payload_constructible<T, U&&>
-    constexpr V& get_or_insert(U&& value) {
-        if (!some_) {
+    constexpr V& get_or_insert(U&& value) RESULT_LIFETIMEBOUND {
+        if (!is_some()) {
             return insert(std::forward<U>(value));
         }
         return value_of(*this);
     }
 
     /** @brief The value, after storing `T{}` if this was `None`: Rust's `get_or_insert_default()`. */
-    constexpr V& get_or_insert_default()
+    constexpr V& get_or_insert_default() RESULT_LIFETIMEBOUND
         requires(!std::is_reference_v<T> && std::default_initializable<T>)
     {
-        if (!some_) {
+        if (!is_some()) {
             std::construct_at(std::addressof(val_));
-            some_ = true;
+            set_some();
         }
         return value_of(*this);
     }
@@ -1074,8 +1088,8 @@ public:
     /** @brief The value, after storing `f()` if this was `None`: Rust's `get_or_insert_with()`. */
     template <class Fn>
         requires std::is_invocable_v<Fn>
-    constexpr V& get_or_insert_with(Fn&& f) {
-        if (!some_) {
+    constexpr V& get_or_insert_with(Fn&& f) RESULT_LIFETIMEBOUND {
+        if (!is_some()) {
             return insert(std::invoke(std::forward<Fn>(f)));
         }
         return value_of(*this);
@@ -1101,7 +1115,7 @@ public:
     template <class Fn>
         requires std::is_invocable_v<Fn, V&>
     constexpr Option take_if(Fn&& pred) {
-        if (some_ && static_cast<bool>(std::invoke(std::forward<Fn>(pred), value_of(*this)))) {
+        if (is_some() && static_cast<bool>(std::invoke(std::forward<Fn>(pred), value_of(*this)))) {
             return take();
         }
         return Option();
@@ -1122,11 +1136,13 @@ public:
 
     /** @brief Makes this `None`: `std::optional`'s `reset()`. */
     constexpr void reset() noexcept {
-        if (some_) {
+        if constexpr (niche_) {
+            std::construct_at(std::addressof(val_), detail::niche_empty<T>());
+        } else if (flag_.value) {
             if constexpr (!std::is_trivially_destructible_v<S>) {
                 std::destroy_at(std::addressof(val_));
             }
-            some_ = false;
+            flag_.value = false;
         }
     }
 
@@ -1137,10 +1153,10 @@ public:
      */
     template <class... Args>
         requires detail::in_place_constructible<T, Args&&...>
-    constexpr V& emplace(Args&&... args) {
+    constexpr V& emplace(Args&&... args) RESULT_LIFETIMEBOUND {
         reset();
         detail::construct_payload<T>(std::addressof(val_), std::forward<Args>(args)...);
-        some_ = true;
+        set_some();
         return value_of(*this);
     }
 
@@ -1148,14 +1164,14 @@ public:
 
     /** @brief A read-only view of zero or one value: Rust's `iter()`. */
     ///@{
-    [[nodiscard]] constexpr Iter<V> iter() const& noexcept { return Iter<V>(some_ ? std::addressof(value_of(*this)) : nullptr); }
+    [[nodiscard]] constexpr Iter<V> iter() const& noexcept { return Iter<V>(is_some() ? std::addressof(value_of(*this)) : nullptr); }
     void iter() const&& = delete;
     ///@}
 
     /** @brief A mutable view of zero or one value: Rust's `iter_mut()`. */
     ///@{
     [[nodiscard]] constexpr IterMut<V> iter_mut() & noexcept {
-        return IterMut<V>(some_ ? std::addressof(value_of(*this)) : nullptr);
+        return IterMut<V>(is_some() ? std::addressof(value_of(*this)) : nullptr);
     }
     void iter_mut() && = delete;
     ///@}
@@ -1168,11 +1184,11 @@ public:
 
     /** @brief `Option` is a range of zero or one value: `for (auto& v : opt)`. */
     ///@{
-    [[nodiscard]] constexpr V* begin() noexcept { return some_ ? std::addressof(value_of(*this)) : nullptr; }
-    [[nodiscard]] constexpr const V* begin() const noexcept { return some_ ? std::addressof(value_of(*this)) : nullptr; }
-    [[nodiscard]] constexpr V* end() noexcept { return some_ ? std::addressof(value_of(*this)) + 1 : nullptr; }
-    [[nodiscard]] constexpr const V* end() const noexcept {
-        return some_ ? std::addressof(value_of(*this)) + 1 : nullptr;
+    [[nodiscard]] constexpr V* begin() noexcept RESULT_LIFETIMEBOUND { return is_some() ? std::addressof(value_of(*this)) : nullptr; }
+    [[nodiscard]] constexpr const V* begin() const noexcept RESULT_LIFETIMEBOUND { return is_some() ? std::addressof(value_of(*this)) : nullptr; }
+    [[nodiscard]] constexpr V* end() noexcept RESULT_LIFETIMEBOUND { return is_some() ? std::addressof(value_of(*this)) + 1 : nullptr; }
+    [[nodiscard]] constexpr const V* end() const noexcept RESULT_LIFETIMEBOUND {
+        return is_some() ? std::addressof(value_of(*this)) + 1 : nullptr;
     }
     ///@}
 
@@ -1186,12 +1202,12 @@ public:
     template <class U>
         requires std::is_constructible_v<U, detail::forward_like_t<const Option&, T>>
     constexpr operator std::optional<U>() const& { // NOLINT(google-explicit-constructor)
-        return some_ ? std::optional<U>(std::in_place, value_of(*this)) : std::optional<U>();
+        return is_some() ? std::optional<U>(std::in_place, value_of(*this)) : std::optional<U>();
     }
     template <class U>
         requires std::is_constructible_v<U, detail::forward_like_t<Option&&, T>>
     constexpr operator std::optional<U>() && { // NOLINT(google-explicit-constructor)
-        return some_ ? std::optional<U>(std::in_place, value_of(std::move(*this))) : std::optional<U>();
+        return is_some() ? std::optional<U>(std::in_place, value_of(std::move(*this))) : std::optional<U>();
     }
     ///@}
 
@@ -1200,7 +1216,22 @@ private:
         detail::Empty none_;
         S val_;
     };
-    bool some_;
+    static constexpr bool niche_ = detail::niche_payload<T>;
+    RESULT_DETAIL_NO_UNIQUE_ADDRESS detail::VariantFlag<!niche_> flag_;
+
+    /** @brief Marks the value as present, after it was constructed. */
+    constexpr void set_some() noexcept {
+        if constexpr (!niche_) {
+            flag_.value = true;
+        }
+    }
+
+    /** @brief Constructs the stored "empty" value, in a constructor that made no value. */
+    constexpr void init_none() noexcept {
+        if constexpr (niche_) {
+            std::construct_at(std::addressof(val_), detail::niche_empty<T>());
+        }
+    }
 
     static constexpr std::string_view unwrap_message = "called `Option::unwrap()` on a `None` value";
 
@@ -1211,11 +1242,12 @@ private:
 
     template <class Other>
     constexpr void assign_from(Other&& other) {
-        if (some_ && other.some_) {
+        static_assert(!niche_, "a niche-stored Option is trivially copyable");
+        if (is_some() && other.is_some()) {
             val_ = std::forward<Other>(other).val_;
-        } else if (other.some_) {
+        } else if (other.is_some()) {
             std::construct_at(std::addressof(val_), std::forward<Other>(other).val_);
-            some_ = true;
+            set_some();
         } else {
             reset();
         }
@@ -1224,7 +1256,7 @@ private:
     template <class Self>
     static constexpr detail::extract_t<Self&&, T> expect_impl(Self&& self, std::string_view msg,
                                                               const std::source_location& location) {
-        if (!self.some_) {
+        if (!self.is_some()) {
             panic(msg, location);
         }
         return value_of(std::forward<Self>(self));
@@ -1233,7 +1265,7 @@ private:
     template <class Self>
     static constexpr detail::extract_t<Self&&, T> unchecked_impl(Self&& self,
                                                                  [[maybe_unused]] const std::source_location& location) {
-        if (!self.some_) {
+        if (!self.is_some()) {
 #ifndef NDEBUG
             panic("called `Option::unwrap_unchecked()` on a `None` value", location);
 #else
@@ -1247,7 +1279,7 @@ private:
     static constexpr auto map_impl(Self&& self, Fn&& f) {
         using U = std::invoke_result_t<Fn, detail::forward_like_t<Self&&, T>>;
         using R = Option<detail::option_mapped_t<Self&&, U>>;
-        if (!self.some_) {
+        if (!self.is_some()) {
             return R();
         }
         if constexpr (std::is_void_v<U>) {
@@ -1260,7 +1292,7 @@ private:
 
     template <class Fn>
     constexpr void inspect_impl(Fn&& f) const {
-        if (some_) {
+        if (is_some()) {
             std::invoke(std::forward<Fn>(f), std::as_const(value_of(*this)));
         }
     }
@@ -1269,7 +1301,7 @@ private:
     static constexpr auto and_then_impl(Self&& self, Fn&& f) {
         using R = std::remove_cvref_t<std::invoke_result_t<Fn, detail::forward_like_t<Self&&, T>>>;
         static_assert(detail::option_type<R>, "and_then: the function must return an Option");
-        if (!self.some_) {
+        if (!self.is_some()) {
             return R();
         }
         return static_cast<R>(std::invoke(std::forward<Fn>(f), value_of(std::forward<Self>(self))));
@@ -1280,7 +1312,7 @@ private:
         using X = typename T::value_type;
         using E = typename T::error_type;
         using R = Result<Option<X>, E>;
-        if (!self.some_) {
+        if (!self.is_some()) {
             return R(in_place_ok);
         }
         auto&& inner = value_of(std::forward<Self>(self));
@@ -1297,8 +1329,8 @@ private:
     template <class Self>
     static constexpr auto into_iter_impl(Self&& self) {
         if constexpr (std::is_reference_v<T>) {
-            return IterMut<V>(self.some_ ? std::addressof(value_of(self)) : nullptr);
-        } else if (self.some_) {
+            return IterMut<V>(self.is_some() ? std::addressof(value_of(self)) : nullptr);
+        } else if (self.is_some()) {
             return IntoIter<T>(std::optional<T>(std::in_place, value_of(std::forward<Self>(self))));
         } else {
             return IntoIter<T>();
@@ -1544,6 +1576,49 @@ struct std::formatter<result::Option<T>, char> {
 private:
     std::string_view spec_;
 };
+
+/** @brief Formats an `Option` into a wide string: `Some(3)`, `None`; as for `Result`. */
+template <class T>
+    requires result::detail::wide_formattable<std::remove_cvref_t<T>>
+struct std::formatter<result::Option<T>, wchar_t> {
+    /** @brief Reads the format spec, up to the closing brace. */
+    constexpr auto parse(std::wformat_parse_context& ctx) {
+        auto it = ctx.begin();
+        while (it != ctx.end() && *it != L'}') {
+            ++it;
+        }
+        spec_ = std::wstring_view(ctx.begin(), it);
+        if (spec_ == L"?") {
+            spec_ = {};
+        }
+        return it;
+    }
+
+    /** @brief Writes `o` to the output. */
+    template <class Context>
+    auto format(const result::Option<T>& o, Context& ctx) const {
+        std::wstring text = L"None";
+        if (o.is_some()) {
+            text = L"Some(";
+            result::detail::wide_debug_write_payload<T>(text, *o.as_ref(), spec_);
+            text += L')';
+        }
+        return std::copy(text.begin(), text.end(), ctx.out());
+    }
+
+private:
+    std::wstring_view spec_;
+};
+
+namespace result {
+/** @brief Writes an `Option`'s wide `Debug` text to a wide stream. */
+template <class Traits, class T>
+    requires std::semiregular<std::formatter<Option<T>, wchar_t>>
+std::basic_ostream<wchar_t, Traits>& operator<<(std::basic_ostream<wchar_t, Traits>& os, const Option<T>& o) {
+    const std::wstring text = std::format(L"{}", o);
+    return os << std::wstring_view(text);
+}
+} // namespace result
 
 #if defined(__cpp_lib_format_ranges)
 /** @brief An `Option` is a range of zero or one value, but formats as `Some(..)`/`None`, not as a range. */

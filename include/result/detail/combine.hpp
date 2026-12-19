@@ -260,20 +260,3 @@ int run_main(Fn&& f, int argc, char** argv) {
 
 } // namespace detail
 } // namespace result
-
-/**
- * @def RESULT_MAIN(fn)
- * @brief Defines `main` to call `fn` and exit like a Rust `main` returning a `Result`.
- *
- * `fn` takes the command line as `std::span<char*>`, or nothing, and returns a `Result` or an
- * `ExitCode`. `Ok` exits with 0 (or the status of an `Ok(ExitCode)`); `Err` prints
- * `Error: <Debug of the error>` to `stderr` and exits with 1, unless a `termination<E>`
- * specialization says otherwise. See `exit_code`.
- *
- * @code
- * Result<void, AppError> run(std::span<char*> args);
- * RESULT_MAIN(run)
- * @endcode
- */
-#define RESULT_MAIN(fn)                                                                                                   \
-    int main(int argc, char** argv) { return ::result::detail::run_main(fn, argc, argv); }
