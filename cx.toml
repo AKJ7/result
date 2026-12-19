@@ -23,6 +23,10 @@ harness = "google-benchmark"
 name = "codegen"
 harness = "google-benchmark"
 
+[[bench]]
+name = "features"
+harness = "google-benchmark"
+
 [test]
 framework = "gtest"
 
@@ -35,4 +39,8 @@ sanitizers = ["address", "undefined"]
 
 [profile.cxx23]
 inherits = "debug"
+flags = ["-std=c++23"]
+
+[profile.release-cxx23]
+inherits = "release"
 flags = ["-std=c++23"]

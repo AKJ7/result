@@ -35,6 +35,10 @@
   `Option::insert()` and the like.
 - Without GNU statement expressions (MSVC), `RESULT_TRY` is a compile error that names the
   alternatives. `RESULT_HAS_STATEMENT_EXPRESSIONS` can be predefined.
+- Examples `try_anything`, `propagate`, `validate`, `exit_codes`, `niche` and `wide_format`; a
+  `features` benchmark (`Option`, niches, `Error`, `?` on `std::expected`, `collect_all`) and a
+  `release-cxx23` profile for the `std::expected` benchmarks. The README has a features overview
+  and the benchmark results.
 - CI on Linux, macOS and Windows, and `scripts/check-headers.sh`, `check-debuggers.sh` and
   `check-module.sh`, which the release script runs.
 

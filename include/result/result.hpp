@@ -1809,14 +1809,13 @@ public:
     template <class Msg>
         requires detail::context_error<E> && std::constructible_from<std::string, Msg &&>
     [[nodiscard]] constexpr auto context(Msg&& msg) const& {
-        std::string text(std::forward<Msg>(msg));
-        return context_impl(*this, [&text] { return std::move(text); });
+        // The message becomes a std::string only for an Err, so the Ok path never allocates.
+        return context_impl(*this, [&msg] { return std::string(std::forward<Msg>(msg)); });
     }
     template <class Msg>
         requires detail::context_error<E> && std::constructible_from<std::string, Msg &&>
     [[nodiscard]] constexpr auto context(Msg&& msg) && {
-        std::string text(std::forward<Msg>(msg));
-        return context_impl(std::move(*this), [&text] { return std::move(text); });
+        return context_impl(std::move(*this), [&msg] { return std::string(std::forward<Msg>(msg)); });
     }
     ///@}
 
