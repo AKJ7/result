@@ -25,49 +25,40 @@ int port = parse_port(arg)
 
 ## Features
 
-**Rust's `Result`, complete.** Every method of `std::result::Result` with the same name and
-meaning (`map`, `and_then`, `unwrap_or_else`, `inspect_err`, `transpose`, `flatten`, ...), its
-traits (comparison, hashing, `Debug` formatting, iteration, `collect`, `sum`, `product`) and
-Rust's panic messages. `Result<void, E>` and `Result<T&, E>` work. See
-`docs/rust-to-cpp.md` for every item.
-
-**Rust's `?`, portable.** `RESULT_TRY_ASSIGN(auto x, f());` on every compiler, the expression
-`RESULT_TRY(f())` on GCC and Clang, and `co_await f()` in coroutines. It works on `Result`,
-`std::expected` (C++23), `std::optional`, `result::Option` and any type you teach it with
-`result::try_traits`. Errors convert like Rust's `From`. Examples: `try`, `coroutine`,
-`try_anything`, `propagate`.
-
-**Rust's `Option`.** `result::Option<T>` with every method (`filter`, `zip`, `xor_`, `take_if`,
-`get_or_insert_with`, ...), `Some` and `None`, `Option<T&>`, and `?`. It converts to and from
-`std::optional` and has its method names, so it can replace one. Example: `option_type`.
-
-**Errors with context, like anyhow.** `result::Error` holds a chain of messages and where the
-error started, in one pointer. `fail("unknown flag `{}`", f)` checks its format string at
-compile time, `RESULT_ENSURE` and `RESULT_BAIL` are `ensure!` and `bail!`, `r.context("...")`
-adds a message, and exceptions, `std::error_code` and formattable errors convert into it. `{:#}`
-prints the whole chain. Examples: `errors`, `exit_codes`.
-
-**Every error at once.** `result::collect_all` and `result::zip_all` keep every error instead of
-the first, for validation, and `Error::join` merges them. Example: `validate`.
-
-**`main` and exit codes.** `RESULT_MAIN(run)` exits like Rust's `main`. `BasicError<Kind>` gives
-errors a kind (the innermost one wins), and `exit_code_of(kind)` or a `result::termination<E>`
-specialization turns it into the exit status. Example: `exit_codes`.
-
-**Interop.** `std::expected` (C++23) both ways and its method names, exceptions
-(`result::try_call`, `r.unwrap_or_throw()`), `errno` and `std::errc` (`result::from_errno`,
-`result::from_errc(std::from_chars(...))`). Examples: `interop`, `exceptions`, `optional`.
-
-**Small and fast.** About 20% slower than hand-written error codes in a tight parsing loop, the
-same as them in small functions, and far cheaper than exceptions once errors happen (see
-Benchmarks below). `Option<T&>` is one pointer, and `result::niche_traits` makes `Option<T>`
-and `Result<void, E>` as small as `T` and `E`, like Rust's niche optimization. Example: `niche`.
-
-**Formatting.** `std::format("{}", r)`, `std::cout << r` and their wide versions print `Ok(3)`,
-`Err("boom")`, `Some(3)`, `None`. Examples: `basics`, `wide_format`.
-
-**Tooling.** Debugger views for GDB, LLDB and Visual Studio; Clang `-Wdangling` warnings for
-references into temporaries; and `import result;` as a C++20 module (see below).
+- **Rust's `Result`, complete.** Every method of `std::result::Result` with the same name and
+  meaning (`map`, `and_then`, `unwrap_or_else`, `inspect_err`, `transpose`, `flatten`, ...), its
+  traits (comparison, hashing, `Debug` formatting, iteration, `collect`, `sum`, `product`) and
+  Rust's panic messages. `Result<void, E>` and `Result<T&, E>` work. See
+  `docs/rust-to-cpp.md` for every item.
+- **Rust's `?`, portable.** `RESULT_TRY_ASSIGN(auto x, f());` on every compiler, the expression
+  `RESULT_TRY(f())` on GCC and Clang, and `co_await f()` in coroutines. It works on `Result`,
+  `std::expected` (C++23), `std::optional`, `result::Option` and any type you teach it with
+  `result::try_traits`. Errors convert like Rust's `From`. Examples: `try`, `coroutine`,
+  `try_anything`, `propagate`.
+- **Rust's `Option`.** `result::Option<T>` with every method (`filter`, `zip`, `xor_`, `take_if`,
+  `get_or_insert_with`, ...), `Some` and `None`, `Option<T&>`, and `?`. It converts to and from
+  `std::optional` and has its method names, so it can replace one. Example: `option_type`.
+- **Errors with context, like anyhow.** `result::Error` holds a chain of messages and where the
+  error started, in one pointer. `fail("unknown flag `{}`", f)` checks its format string at
+  compile time, `RESULT_ENSURE` and `RESULT_BAIL` are `ensure!` and `bail!`, `r.context("...")`
+  adds a message, and exceptions, `std::error_code` and formattable errors convert into it. `{:#}`
+  prints the whole chain. Examples: `errors`, `exit_codes`.
+- **Every error at once.** `result::collect_all` and `result::zip_all` keep every error instead of
+  the first, for validation, and `Error::join` merges them. Example: `validate`.
+- **`main` and exit codes.** `RESULT_MAIN(run)` exits like Rust's `main`. `BasicError<Kind>` gives
+  errors a kind (the innermost one wins), and `exit_code_of(kind)` or a `result::termination<E>`
+  specialization turns it into the exit status. Example: `exit_codes`.
+- **Interop.** `std::expected` (C++23) both ways and its method names, exceptions
+  (`result::try_call`, `r.unwrap_or_throw()`), `errno` and `std::errc` (`result::from_errno`,
+  `result::from_errc(std::from_chars(...))`). Examples: `interop`, `exceptions`, `optional`.
+- **Small and fast.** `?` and `and_then` cost the same as hand-written error codes and as
+  `std::expected`, and far less than exceptions once errors happen (see Benchmarks below).
+  `Option<T&>` is one pointer, and `result::niche_traits` makes `Option<T>` and
+  `Result<void, E>` as small as `T` and `E`, like Rust's niche optimization. Example: `niche`.
+- **Formatting.** `std::format("{}", r)`, `std::cout << r` and their wide versions print `Ok(3)`,
+  `Err("boom")`, `Some(3)`, `None`. Examples: `basics`, `wide_format`.
+- **Tooling.** Debugger views for GDB, LLDB and Visual Studio; Clang `-Wdangling` warnings for
+  references into temporaries; and `import result;` as a C++20 module (see below).
 
 ## Usage
 
