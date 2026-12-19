@@ -298,6 +298,10 @@ public:
     /** @brief The same `Result` with another value type. */
     template <class U>
     using rebind = Result<U, E>;
+#if defined(__cpp_lib_expected)
+    /** @brief `std::expected`'s name for the error wrapper: `std::unexpected<E>` (C++23). */
+    using unexpected_type = std::unexpected<E>;
+#endif
 
     // --- construction ---------------------------------------------------------------------------
 
@@ -373,7 +377,9 @@ public:
      */
     template <class G>
         requires detail::error_constructible<E, G&&>
-    constexpr explicit(!detail::error_convertible<E, G&&>) Result(ErrTag<G>&& tag) : flag_(false) {
+    constexpr explicit(!detail::error_convertible<E, G&&>) Result(ErrTag<G>&& tag) noexcept(
+        detail::nothrow_error_constructible<E, G&&>())
+        : flag_(false) {
         detail::construct_error<E>(std::addressof(err_), std::forward<G>(tag.value));
     }
 
@@ -385,9 +391,62 @@ public:
      */
     template <class G>
         requires(detail::keeps_lifetime<E, G> && detail::error_constructible<E, const G&>)
-    constexpr explicit(!detail::error_convertible<E, const G&>) Result(const ErrTag<G>& tag) : flag_(false) {
+    constexpr explicit(!detail::error_convertible<E, const G&>) Result(const ErrTag<G>& tag) noexcept(
+        detail::nothrow_error_constructible<E, const G&>())
+        : flag_(false) {
         detail::construct_error<E>(std::addressof(err_), tag.value);
     }
+
+    /**
+     * @brief `std::expected`'s spelling of `Result(in_place_ok, args...)`: constructs the `Ok`
+     * value in place.
+     *
+     * @param args the value's constructor arguments; nothing for `void`, one lvalue for a reference.
+     */
+    template <class... Args>
+        requires detail::in_place_constructible<T, Args&&...>
+    constexpr explicit Result(std::in_place_t, Args&&... args) noexcept(
+        std::is_nothrow_constructible_v<Result, InPlaceOk, Args&&...>)
+        : Result(in_place_ok, std::forward<Args>(args)...) {}
+
+#if defined(__cpp_lib_expected)
+    /**
+     * @brief `std::expected`'s spelling of `Result(in_place_err, args...)`: constructs the `Err`
+     * value in place (C++23).
+     *
+     * @param args the error's constructor arguments; one lvalue for a reference.
+     */
+    template <class... Args>
+        requires detail::in_place_constructible<E, Args&&...>
+    constexpr explicit Result(std::unexpect_t, Args&&... args) noexcept(
+        std::is_nothrow_constructible_v<Result, InPlaceErr, Args&&...>)
+        : Result(in_place_err, std::forward<Args>(args)...) {}
+
+    /**
+     * @brief Constructs an `Err` from a `std::unexpected` (C++23), like `Err(u.error())`, so
+     * `return std::unexpected(e);` works as it does for `std::expected`.
+     *
+     * The error may also be converted through an `error_from` specialization. Explicit when the
+     * error doesn't convert to `E` implicitly. Assigning a `std::unexpected` goes through this
+     * constructor, as assigning `Err(e)` does.
+     */
+    ///@{
+    template <class G>
+        requires(detail::keeps_lifetime<E, G> && detail::error_constructible<E, const G&>)
+    constexpr explicit(!detail::error_convertible<E, const G&>) Result(const std::unexpected<G>& u) noexcept(
+        detail::nothrow_error_constructible<E, const G&>())
+        : flag_(false) {
+        detail::construct_error<E>(std::addressof(err_), u.error());
+    }
+    template <class G>
+        requires detail::error_constructible<E, G&&>
+    constexpr explicit(!detail::error_convertible<E, G&&>) Result(std::unexpected<G>&& u) noexcept(
+        detail::nothrow_error_constructible<E, G&&>())
+        : flag_(false) {
+        detail::construct_error<E>(std::addressof(err_), std::move(u).error());
+    }
+    ///@}
+#endif
 
     /**
      * @brief Converts a `Result<U, G>`, copying its payload.
@@ -400,6 +459,8 @@ public:
                  detail::converts_error<E, G, const Result<U, G>&>)
     constexpr explicit(!detail::converts_payload_implicitly<T, U, const Result<U, G>&> ||
                        !detail::converts_error_implicitly<E, G, const Result<U, G>&>) Result(const Result<U, G>& other)
+        noexcept(detail::nothrow_from_payload<T, const Result<U, G>&, U>() &&
+                 detail::nothrow_error_constructible<E, detail::forward_like_t<const Result<U, G>&, G>>())
         : flag_(other.is_ok()) {
         if (other.is_ok()) {
             if constexpr (std::is_void_v<T>) {
@@ -423,6 +484,8 @@ public:
                  detail::converts_error<E, G, Result<U, G> &&>)
     constexpr explicit(!detail::converts_payload_implicitly<T, U, Result<U, G>&&> ||
                        !detail::converts_error_implicitly<E, G, Result<U, G>&&>) Result(Result<U, G>&& other)
+        noexcept(detail::nothrow_from_payload<T, Result<U, G>&&, U>() &&
+                 detail::nothrow_error_constructible<E, detail::forward_like_t<Result<U, G>&&, G>>())
         : flag_(other.is_ok()) {
         if (other.is_ok()) {
             if constexpr (std::is_void_v<T>) {
@@ -542,10 +605,46 @@ public:
      *
      * @return a copy of this.
      */
-    [[nodiscard]] constexpr Result clone() const&
+    [[nodiscard]] constexpr Result clone() const& noexcept(std::is_nothrow_copy_constructible_v<Result>)
         requires std::is_copy_constructible_v<Result>
     {
         return *this;
+    }
+
+    /**
+     * @brief Replaces the contents with an `Ok` value built in place from `args`, as
+     * `std::expected::emplace` does.
+     *
+     * Like `std::expected`'s, it exists only when building the value can't throw, so the
+     * `Result` is never left empty; otherwise assign `Ok(...)`.
+     *
+     * @code
+     * Result<std::string_view, int> r = Err(1);
+     * r.emplace("ready");                      // now Ok("ready")
+     * @endcode
+     *
+     * @param args the value's constructor arguments; one lvalue for a reference, which rebinds it.
+     * @return the new value.
+     */
+    template <class... Args>
+        requires(!std::is_void_v<T> && detail::in_place_constructible<T, Args&&...> &&
+                 (std::is_reference_v<T> || std::is_nothrow_constructible_v<S, Args&&...>))
+    constexpr std::add_lvalue_reference_t<T> emplace(Args&&... args) noexcept RESULT_LIFETIMEBOUND {
+        destroy();
+        detail::construct_payload<T>(std::addressof(val_), std::forward<Args>(args)...);
+        flag_.value = true;
+        return value_of(*this);
+    }
+
+    /** @brief Makes a `Result<void, E>` an `Ok`, as `std::expected<void, E>::emplace()` does. */
+    constexpr void emplace() noexcept
+        requires std::is_void_v<T>
+    {
+        destroy();
+        construct_void_ok();
+        if constexpr (!niche_) {
+            flag_.value = true;
+        }
     }
 
     // --- querying the variant -------------------------------------------------------------------
@@ -689,7 +788,8 @@ public:
         requires(!std::is_void_v<T> && detail::payload_constructible<T, U &&> &&
                  (std::is_reference_v<T> || std::is_copy_constructible_v<T>))
     [[nodiscard]] constexpr std::conditional_t<std::is_reference_v<T>, T, std::remove_cv_t<T>> unwrap_or(
-        U&& fallback) const& {
+        U&& fallback) const& noexcept(detail::nothrow_from_payload<std::remove_cv_t<T>, const Result&, T>() &&
+                                      std::is_nothrow_constructible_v<std::remove_cv_t<T>, U&&>) {
         if (is_ok()) {
             return value_of(*this);
         }
@@ -697,11 +797,45 @@ public:
     }
     template <class U>
         requires(!std::is_void_v<T> && detail::payload_constructible<T, U &&>)
-    [[nodiscard]] constexpr std::conditional_t<std::is_reference_v<T>, T, std::remove_cv_t<T>> unwrap_or(U&& fallback) && {
+    [[nodiscard]] constexpr std::conditional_t<std::is_reference_v<T>, T, std::remove_cv_t<T>> unwrap_or(
+        U&& fallback) && noexcept(detail::nothrow_from_payload<std::remove_cv_t<T>, Result&&, T>() &&
+                                  std::is_nothrow_constructible_v<std::remove_cv_t<T>, U&&>) {
         if (is_ok()) {
             return value_of(std::move(*this));
         }
         return static_cast<std::conditional_t<std::is_reference_v<T>, T, std::remove_cv_t<T>>>(std::forward<U>(fallback));
+    }
+    ///@}
+
+    /**
+     * @brief The `Err` error, or `fallback` for an `Ok`: `std::expected::error_or`, the mirror of
+     * `unwrap_or`.
+     *
+     * For a reference `E`, `fallback` must be an lvalue that `E` can refer to.
+     *
+     * @param fallback the error returned for an `Ok`.
+     * @return the error (copied from an lvalue, moved from an rvalue) or `fallback`.
+     */
+    ///@{
+    template <class G>
+        requires(detail::payload_constructible<E, G &&> && (std::is_reference_v<E> || std::is_copy_constructible_v<E>))
+    [[nodiscard]] constexpr std::conditional_t<std::is_reference_v<E>, E, std::remove_cv_t<E>> error_or(
+        G&& fallback) const& noexcept(detail::nothrow_from_payload<std::remove_cv_t<E>, const Result&, E>() &&
+                                      std::is_nothrow_constructible_v<std::remove_cv_t<E>, G&&>) {
+        if (!is_ok()) {
+            return error_of(*this);
+        }
+        return static_cast<std::conditional_t<std::is_reference_v<E>, E, std::remove_cv_t<E>>>(std::forward<G>(fallback));
+    }
+    template <class G>
+        requires detail::payload_constructible<E, G&&>
+    [[nodiscard]] constexpr std::conditional_t<std::is_reference_v<E>, E, std::remove_cv_t<E>> error_or(
+        G&& fallback) && noexcept(detail::nothrow_from_payload<std::remove_cv_t<E>, Result&&, E>() &&
+                                  std::is_nothrow_constructible_v<std::remove_cv_t<E>, G&&>) {
+        if (!is_ok()) {
+            return error_of(std::move(*this));
+        }
+        return static_cast<std::conditional_t<std::is_reference_v<E>, E, std::remove_cv_t<E>>>(std::forward<G>(fallback));
     }
     ///@}
 
@@ -739,13 +873,17 @@ public:
      * @return the value (copied from an lvalue, moved from an rvalue) or `T{}`.
      */
     ///@{
-    [[nodiscard]] constexpr std::remove_cv_t<T> unwrap_or_default() const&
+    [[nodiscard]] constexpr std::remove_cv_t<T> unwrap_or_default() const& noexcept(
+        detail::nothrow_from_payload<std::remove_cv_t<T>, const Result&, T>() &&
+        std::is_nothrow_default_constructible_v<std::remove_cv_t<T>>)
         requires(!std::is_void_v<T> && !std::is_reference_v<T> && std::default_initializable<T> &&
                  std::is_copy_constructible_v<T>)
     {
         return is_ok() ? std::remove_cv_t<T>(value_of(*this)) : std::remove_cv_t<T>{};
     }
-    [[nodiscard]] constexpr std::remove_cv_t<T> unwrap_or_default() &&
+    [[nodiscard]] constexpr std::remove_cv_t<T> unwrap_or_default() && noexcept(
+        detail::nothrow_from_payload<std::remove_cv_t<T>, Result&&, T>() &&
+        std::is_nothrow_default_constructible_v<std::remove_cv_t<T>>)
         requires(!std::is_void_v<T> && !std::is_reference_v<T> && std::default_initializable<T>)
     {
         return is_ok() ? std::remove_cv_t<T>(value_of(std::move(*this))) : std::remove_cv_t<T>{};
@@ -799,11 +937,13 @@ public:
         return value_of(*this);
     }
     constexpr detail::extract_t<Result&&, T> into_ok() &&
+        noexcept(detail::nothrow_from_payload<detail::extract_t<Result&&, T>, Result&&, T>())
         requires std::is_same_v<std::remove_cvref_t<E>, Infallible>
     {
         return value_of(std::move(*this));
     }
     constexpr detail::extract_t<const Result&&, T> into_ok() const&&
+        noexcept(detail::nothrow_from_payload<detail::extract_t<const Result&&, T>, const Result&&, T>())
         requires std::is_same_v<std::remove_cvref_t<E>, Infallible>
     {
         return value_of(std::move(*this));
@@ -944,11 +1084,13 @@ public:
         return error_of(*this);
     }
     constexpr detail::extract_t<Result&&, E> into_err() &&
+        noexcept(detail::nothrow_from_payload<detail::extract_t<Result&&, E>, Result&&, E>())
         requires std::is_same_v<std::remove_cvref_t<T>, Infallible>
     {
         return error_of(std::move(*this));
     }
     constexpr detail::extract_t<const Result&&, E> into_err() const&&
+        noexcept(detail::nothrow_from_payload<detail::extract_t<const Result&&, E>, const Result&&, E>())
         requires std::is_same_v<std::remove_cvref_t<T>, Infallible>
     {
         return error_of(std::move(*this));
@@ -966,8 +1108,14 @@ public:
      * @return the value (copied from an lvalue, moved from an rvalue), or `std::nullopt` for an `Err`.
      */
     ///@{
-    [[nodiscard]] constexpr detail::option_t<T> ok() const& { return ok_impl(*this); }
-    [[nodiscard]] constexpr detail::option_t<T> ok() && { return ok_impl(std::move(*this)); }
+    [[nodiscard]] constexpr detail::option_t<T> ok() const& noexcept(
+        detail::nothrow_from_payload<detail::option_t<T>, const Result&, T, std::in_place_t>()) {
+        return ok_impl(*this);
+    }
+    [[nodiscard]] constexpr detail::option_t<T> ok() && noexcept(
+        detail::nothrow_from_payload<detail::option_t<T>, Result&&, T, std::in_place_t>()) {
+        return ok_impl(std::move(*this));
+    }
     ///@}
 
     /**
@@ -976,8 +1124,14 @@ public:
      * @return the error (copied from an lvalue, moved from an rvalue), or `std::nullopt` for an `Ok`.
      */
     ///@{
-    [[nodiscard]] constexpr detail::option_t<E> err() const& { return err_impl(*this); }
-    [[nodiscard]] constexpr detail::option_t<E> err() && { return err_impl(std::move(*this)); }
+    [[nodiscard]] constexpr detail::option_t<E> err() const& noexcept(
+        detail::nothrow_from_payload<detail::option_t<E>, const Result&, E, std::in_place_t>()) {
+        return err_impl(*this);
+    }
+    [[nodiscard]] constexpr detail::option_t<E> err() && noexcept(
+        detail::nothrow_from_payload<detail::option_t<E>, Result&&, E, std::in_place_t>()) {
+        return err_impl(std::move(*this));
+    }
     ///@}
 
     /**
@@ -1103,13 +1257,17 @@ public:
      * @return a `Result` that owns a copy of the value; the error is copied or moved.
      */
     ///@{
-    [[nodiscard]] constexpr Result<std::remove_cvref_t<T>, E> copied() const&
+    [[nodiscard]] constexpr Result<std::remove_cvref_t<T>, E> copied() const& noexcept(
+        detail::nothrow_from_payload<std::remove_cvref_t<T>, const Result&, T>() &&
+        detail::nothrow_from_payload<E, const Result&, E>())
         requires(std::is_reference_v<T> && std::is_trivially_copyable_v<std::remove_cvref_t<T>> &&
                  std::is_copy_constructible_v<F>)
     {
         return cloned_impl(*this);
     }
-    [[nodiscard]] constexpr Result<std::remove_cvref_t<T>, E> copied() &&
+    [[nodiscard]] constexpr Result<std::remove_cvref_t<T>, E> copied() && noexcept(
+        detail::nothrow_from_payload<std::remove_cvref_t<T>, const Result&, T>() &&
+        detail::nothrow_from_payload<E, Result&&, E>())
         requires(std::is_reference_v<T> && std::is_trivially_copyable_v<std::remove_cvref_t<T>>)
     {
         return cloned_impl(std::move(*this));
@@ -1123,13 +1281,17 @@ public:
      * @return a `Result` that owns a copy of the value; the error is copied or moved.
      */
     ///@{
-    [[nodiscard]] constexpr Result<std::remove_cvref_t<T>, E> cloned() const&
+    [[nodiscard]] constexpr Result<std::remove_cvref_t<T>, E> cloned() const& noexcept(
+        detail::nothrow_from_payload<std::remove_cvref_t<T>, const Result&, T>() &&
+        detail::nothrow_from_payload<E, const Result&, E>())
         requires(std::is_reference_v<T> && std::is_copy_constructible_v<std::remove_cvref_t<T>> &&
                  std::is_copy_constructible_v<F>)
     {
         return cloned_impl(*this);
     }
-    [[nodiscard]] constexpr Result<std::remove_cvref_t<T>, E> cloned() &&
+    [[nodiscard]] constexpr Result<std::remove_cvref_t<T>, E> cloned() && noexcept(
+        detail::nothrow_from_payload<std::remove_cvref_t<T>, const Result&, T>() &&
+        detail::nothrow_from_payload<E, Result&&, E>())
         requires(std::is_reference_v<T> && std::is_copy_constructible_v<std::remove_cvref_t<T>>)
     {
         return cloned_impl(std::move(*this));
@@ -1374,14 +1536,16 @@ public:
      */
     ///@{
     template <class U>
-    constexpr Result<U, E> and_(Result<U, E> other) const& {
+    constexpr Result<U, E> and_(Result<U, E> other) const& noexcept(
+        std::is_nothrow_move_constructible_v<Result<U, E>> && detail::nothrow_from_payload<E, const Result&, E>()) {
         if (is_ok()) {
             return other;
         }
         return Result<U, E>(in_place_err, error_of(*this));
     }
     template <class U>
-    constexpr Result<U, E> and_(Result<U, E> other) && {
+    constexpr Result<U, E> and_(Result<U, E> other) && noexcept(
+        std::is_nothrow_move_constructible_v<Result<U, E>> && detail::nothrow_from_payload<E, Result&&, E>()) {
         if (is_ok()) {
             return other;
         }
@@ -1436,7 +1600,8 @@ public:
      */
     ///@{
     template <class G>
-    constexpr Result<T, G> or_(Result<T, G> other) const& {
+    constexpr Result<T, G> or_(Result<T, G> other) const& noexcept(
+        std::is_nothrow_move_constructible_v<Result<T, G>> && detail::nothrow_from_payload<T, const Result&, T>()) {
         if (!is_ok()) {
             return other;
         }
@@ -1447,7 +1612,8 @@ public:
         }
     }
     template <class G>
-    constexpr Result<T, G> or_(Result<T, G> other) && {
+    constexpr Result<T, G> or_(Result<T, G> other) && noexcept(
+        std::is_nothrow_move_constructible_v<Result<T, G>> && detail::nothrow_from_payload<T, Result&&, T>()) {
         if (!is_ok()) {
             return other;
         }
@@ -1500,12 +1666,14 @@ public:
      * @return the inner `Result` for an `Ok`, or `Err(error)`.
      */
     ///@{
-    [[nodiscard]] constexpr auto flatten() const&
+    [[nodiscard]] constexpr auto flatten() const& noexcept(
+        detail::nothrow_from_payload<T, const Result&, T>() && detail::nothrow_from_payload<E, const Result&, E>())
         requires(!std::is_reference_v<T> && detail::result_type<T>)
     {
         return flatten_impl(*this);
     }
-    [[nodiscard]] constexpr auto flatten() &&
+    [[nodiscard]] constexpr auto flatten() && noexcept(
+        detail::nothrow_from_payload<T, Result&&, T>() && detail::nothrow_from_payload<E, Result&&, E>())
         requires(!std::is_reference_v<T> && detail::result_type<T>)
     {
         return flatten_impl(std::move(*this));
@@ -1552,12 +1720,12 @@ public:
      * @return a `result::IntoIter` (a `result::IterMut` for references) with the value moved or copied in.
      */
     ///@{
-    [[nodiscard]] constexpr auto into_iter() const&
+    [[nodiscard]] constexpr auto into_iter() const& noexcept(detail::nothrow_from_payload<T, const Result&, T>())
         requires(!std::is_void_v<T>)
     {
         return into_iter_impl(*this);
     }
-    [[nodiscard]] constexpr auto into_iter() &&
+    [[nodiscard]] constexpr auto into_iter() && noexcept(detail::nothrow_from_payload<T, Result&&, T>())
         requires(!std::is_void_v<T>)
     {
         return into_iter_impl(std::move(*this));
@@ -1642,7 +1810,7 @@ public:
      */
     template <class U>
         requires(!std::is_void_v<T> && detail::weakly_equality_comparable<std::remove_reference_t<T>, U>)
-    [[nodiscard]] constexpr bool contains(const U& x) const {
+    [[nodiscard]] constexpr bool contains(const U& x) const noexcept(detail::nothrow_equal<T, U>()) {
         return is_ok() && static_cast<bool>(value_of(*this) == x);
     }
 
@@ -1653,7 +1821,7 @@ public:
      */
     template <class G>
         requires detail::weakly_equality_comparable<std::remove_reference_t<E>, G>
-    [[nodiscard]] constexpr bool contains_err(const G& e) const {
+    [[nodiscard]] constexpr bool contains_err(const G& e) const noexcept(detail::nothrow_equal<E, G>()) {
         return !is_ok() && static_cast<bool>(error_of(*this) == e);
     }
 
@@ -1875,12 +2043,14 @@ public:
      * @return the equivalent `std::expected`.
      */
     ///@{
-    [[nodiscard]] constexpr std::expected<T, E> to_expected() const&
+    [[nodiscard]] constexpr std::expected<T, E> to_expected() const& noexcept(
+        detail::nothrow_from_payload<T, const Result&, T>() && detail::nothrow_from_payload<E, const Result&, E>())
         requires(!std::is_reference_v<T> && !std::is_reference_v<E>)
     {
         return to_expected_impl(*this);
     }
-    [[nodiscard]] constexpr std::expected<T, E> to_expected() &&
+    [[nodiscard]] constexpr std::expected<T, E> to_expected() && noexcept(
+        detail::nothrow_from_payload<T, Result&&, T>() && detail::nothrow_from_payload<E, Result&&, E>())
         requires(!std::is_reference_v<T> && !std::is_reference_v<E>)
     {
         return to_expected_impl(std::move(*this));
@@ -2164,7 +2334,10 @@ private:
     static constexpr auto map_impl(Self&& self, Fn&& f) {
         using U = detail::invoke_payload_t<Fn, Self&&, T>;
         using R = Result<detail::mapped_t<Self&&, U>, E>;
-        if (!self.is_ok()) {
+        // [[unlikely]] keeps this a branch. Without it, Clang turns the two cheap paths into a
+        // select on the flag before map is inlined, and the caller then has to rebuild the whole
+        // Result where it could have folded the branch away (about 10% in an and_then chain).
+        if (!self.is_ok()) [[unlikely]] {
             return R(in_place_err, error_of(std::forward<Self>(self)));
         }
         if constexpr (std::is_void_v<T> && std::is_void_v<U>) {
@@ -2420,7 +2593,8 @@ template <class Opt>
 template <class T, class E, class U, class G>
     requires detail::payloads_equal_comparable<T, U> && detail::weakly_equality_comparable<std::remove_reference_t<E>,
                                                                                             std::remove_reference_t<G>>
-[[nodiscard]] constexpr bool operator==(const Result<T, E>& a, const Result<U, G>& b) {
+[[nodiscard]] constexpr bool operator==(const Result<T, E>& a, const Result<U, G>& b) noexcept(
+    detail::nothrow_equal<T, U>() && detail::nothrow_equal<E, G>()) {
     if (a.is_ok() != b.is_ok()) {
         return false;
     }
@@ -2439,7 +2613,8 @@ template <class T, class E, class U, class G>
  */
 template <class T, class E, class U>
     requires detail::payloads_equal_comparable<T, U>
-[[nodiscard]] constexpr bool operator==(const Result<T, E>& r, const OkTag<U>& tag) {
+[[nodiscard]] constexpr bool operator==(const Result<T, E>& r, const OkTag<U>& tag) noexcept(
+    detail::nothrow_equal<T, U>()) {
     if (!r.is_ok()) {
         return false;
     }
@@ -2455,9 +2630,23 @@ template <class T, class E, class U>
  */
 template <class T, class E, class G>
     requires detail::weakly_equality_comparable<std::remove_reference_t<E>, std::remove_reference_t<G>>
-[[nodiscard]] constexpr bool operator==(const Result<T, E>& r, const ErrTag<G>& tag) {
+[[nodiscard]] constexpr bool operator==(const Result<T, E>& r, const ErrTag<G>& tag) noexcept(
+    detail::nothrow_equal<E, G>()) {
     return r.is_err() && static_cast<bool>(r.as_ref().unwrap_err_unchecked() == tag.value);
 }
+
+#if defined(__cpp_lib_expected)
+/**
+ * @brief Whether `r` is an `Err` equal to `u.error()`, as `std::expected` compares with a
+ * `std::unexpected` (C++23).
+ */
+template <class T, class E, class G>
+    requires detail::weakly_equality_comparable<std::remove_reference_t<E>, G>
+[[nodiscard]] constexpr bool operator==(const Result<T, E>& r, const std::unexpected<G>& u) noexcept(
+    detail::nothrow_equal<E, G>()) {
+    return r.is_err() && static_cast<bool>(r.as_ref().unwrap_err_unchecked() == u.error());
+}
+#endif
 
 /**
  * @brief Orders two `Result`s like Rust: every `Ok` is less than every `Err`; two `Ok`s compare
@@ -2469,7 +2658,8 @@ template <class T, class E, class U, class G>
     requires detail::payloads_ordered<T, U> && detail::payloads_ordered<E, G>
 [[nodiscard]] constexpr std::common_comparison_category_t<typename detail::payload_ordering<T, U>::type,
                                                           typename detail::payload_ordering<E, G>::type>
-operator<=>(const Result<T, E>& a, const Result<U, G>& b) {
+operator<=>(const Result<T, E>& a, const Result<U, G>& b) noexcept(detail::nothrow_three_way<T, U>() &&
+                                                                   detail::nothrow_three_way<E, G>()) {
     if (a.is_ok() != b.is_ok()) {
         return a.is_ok() ? std::strong_ordering::less : std::strong_ordering::greater;
     }

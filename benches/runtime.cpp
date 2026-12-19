@@ -106,7 +106,17 @@ Result<int, ParseError> add_coro(const std::string& a, const std::string& b) {
 
 #if defined(__cpp_lib_expected)
 std::expected<int, ParseError> parse_expected(const std::string& s) noexcept {
-    return parse_result(s).to_expected();
+    if (s.empty()) {
+        return std::unexpected(ParseError::Empty);
+    }
+    int n = 0;
+    for (char c : s) {
+        if (c < '0' || c > '9') {
+            return std::unexpected(ParseError::NotANumber);
+        }
+        n = n * 10 + (c - '0');
+    }
+    return n;
 }
 
 std::expected<int, ParseError> add_expected(const std::string& a, const std::string& b) noexcept {
@@ -128,22 +138,24 @@ int add_throw(const std::string& a, const std::string& b) { return parse_throw(a
 
 // --- the benchmarks -----------------------------------------------------------------------------
 
-template <class Add>
-void run_result(benchmark::State& state, Add add) {
+// `Add` is a template argument, not a function pointer parameter: every benchmark gets its own
+// loop with the step inlined, as in real code, instead of an indirect call shared by all of them.
+template <auto Add>
+void run_result(benchmark::State& state) {
     const auto data = inputs(state.range(0));
     for (auto _ : state) {
         std::int64_t sum = 0;
         for (std::size_t i = 0; i + 1 < data.size(); i += 2) {
-            sum += add(data[i], data[i + 1]).unwrap_or(0);
+            sum += Add(data[i], data[i + 1]).unwrap_or(0);
         }
         benchmark::DoNotOptimize(sum);
     }
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(data.size() / 2));
 }
 
-void BM_ResultTry(benchmark::State& state) { run_result(state, add_try); }
-void BM_ResultAndThen(benchmark::State& state) { run_result(state, add_chain); }
-void BM_ResultCoAwait(benchmark::State& state) { run_result(state, add_coro); }
+void BM_ResultTry(benchmark::State& state) { run_result<add_try>(state); }
+void BM_ResultAndThen(benchmark::State& state) { run_result<add_chain>(state); }
+void BM_ResultCoAwait(benchmark::State& state) { run_result<add_coro>(state); }
 
 #if defined(__cpp_lib_expected)
 void BM_Expected(benchmark::State& state) {

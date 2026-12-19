@@ -1,5 +1,5 @@
 // What the newer features cost, each against what it replaces:
-// - result::Option against std::optional with hand-written checks;
+// - result::Option against std::optional, with hand-written checks and (C++23) with its methods;
 // - niche storage (Option<Fd> is 4 bytes) against a flag (std::optional<Fd> is 8), over 1 Mi values;
 // - the failure path of result::Error (heap, context) against std::string and enum errors;
 // - RESULT_TRY_ASSIGN on std::expected against the hand-written early return (C++23);
@@ -93,7 +93,10 @@ void BM_StdOptionalByHand(benchmark::State& state) {
     for (auto _ : state) {
         std::int64_t sum = 0;
         for (const auto& s : data) {
-            const std::optional<int> n = parse_optional(s);
+            // Not `const std::optional<int> n`: for a `const` optional, GCC 15 stores it to the
+            // stack in two parts and reads it back in one, a store-forwarding stall that makes
+            // this loop twice as slow. Clang compiles both the same.
+            std::optional<int> n = parse_optional(s);
             if (n && *n % 3 != 0) {
                 sum += *n * 2;
             }
@@ -102,6 +105,23 @@ void BM_StdOptionalByHand(benchmark::State& state) {
     }
     items(state, data.size());
 }
+
+#if defined(__cpp_lib_optional) && __cpp_lib_optional >= 202110L
+void BM_StdOptionalChain(benchmark::State& state) {
+    const auto data = inputs(state.range(0));
+    for (auto _ : state) {
+        std::int64_t sum = 0;
+        for (const auto& s : data) {
+            sum += parse_optional(s)
+                       .and_then([](int n) { return n % 3 != 0 ? std::optional<int>(n) : std::nullopt; })
+                       .transform([](int n) { return n * 2; })
+                       .value_or(0);
+        }
+        benchmark::DoNotOptimize(sum);
+    }
+    items(state, data.size());
+}
+#endif
 
 // --- niche storage ------------------------------------------------------------------------------
 
@@ -271,6 +291,9 @@ void BM_CollectAll(benchmark::State& state) {
 
 BENCHMARK(BM_OptionChain)->Arg(0)->Arg(1)->Arg(50);
 BENCHMARK(BM_StdOptionalByHand)->Arg(0)->Arg(1)->Arg(50);
+#if defined(__cpp_lib_optional) && __cpp_lib_optional >= 202110L
+BENCHMARK(BM_StdOptionalChain)->Arg(0)->Arg(1)->Arg(50);
+#endif
 BENCHMARK(BM_SumOptionNiche);
 BENCHMARK(BM_SumStdOptional);
 BENCHMARK(BM_ErrorEnum)->Arg(0)->Arg(1)->Arg(50);

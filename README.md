@@ -25,49 +25,40 @@ int port = parse_port(arg)
 
 ## Features
 
-**Rust's `Result`, complete.** Every method of `std::result::Result` with the same name and
-meaning (`map`, `and_then`, `unwrap_or_else`, `inspect_err`, `transpose`, `flatten`, ...), its
-traits (comparison, hashing, `Debug` formatting, iteration, `collect`, `sum`, `product`) and
-Rust's panic messages. `Result<void, E>` and `Result<T&, E>` work. See
-[`docs/rust-to-cpp.md`](docs/rust-to-cpp.md) for every item.
-
-**Rust's `?`, portable.** `RESULT_TRY_ASSIGN(auto x, f());` on every compiler, the expression
-`RESULT_TRY(f())` on GCC and Clang, and `co_await f()` in coroutines. It works on `Result`,
-`std::expected` (C++23), `std::optional`, `result::Option` and any type you teach it with
-`result::try_traits`. Errors convert like Rust's `From`. Examples: `try`, `coroutine`,
-`try_anything`, `propagate`.
-
-**Rust's `Option`.** `result::Option<T>` with every method (`filter`, `zip`, `xor_`, `take_if`,
-`get_or_insert_with`, ...), `Some` and `None`, `Option<T&>`, and `?`. It converts to and from
-`std::optional` and has its method names, so it can replace one. Example: `option_type`.
-
-**Errors with context, like anyhow.** `result::Error` holds a chain of messages and where the
-error started, in one pointer. `fail("unknown flag `{}`", f)` checks its format string at
-compile time, `RESULT_ENSURE` and `RESULT_BAIL` are `ensure!` and `bail!`, `r.context("...")`
-adds a message, and exceptions, `std::error_code` and formattable errors convert into it. `{:#}`
-prints the whole chain. Examples: `errors`, `exit_codes`.
-
-**Every error at once.** `result::collect_all` and `result::zip_all` keep every error instead of
-the first, for validation, and `Error::join` merges them. Example: `validate`.
-
-**`main` and exit codes.** `RESULT_MAIN(run)` exits like Rust's `main`. `BasicError<Kind>` gives
-errors a kind (the innermost one wins), and `exit_code_of(kind)` or a `result::termination<E>`
-specialization turns it into the exit status. Example: `exit_codes`.
-
-**Interop.** `std::expected` (C++23) both ways and its method names, exceptions
-(`result::try_call`, `r.unwrap_or_throw()`), `errno` and `std::errc` (`result::from_errno`,
-`result::from_errc(std::from_chars(...))`). Examples: `interop`, `exceptions`, `optional`.
-
-**Small and fast.** About 20% slower than hand-written error codes in a tight parsing loop, the
-same as them in small functions, and far cheaper than exceptions once errors happen (see
-[Benchmarks](#benchmarks)). `Option<T&>` is one pointer, and `result::niche_traits` makes `Option<T>` and `Result<void, E>`
-as small as `T` and `E`, like Rust's niche optimization. Example: `niche`.
-
-**Formatting.** `std::format("{}", r)`, `std::cout << r` and their wide versions print `Ok(3)`,
-`Err("boom")`, `Some(3)`, `None`. Examples: `basics`, `wide_format`.
-
-**Tooling.** Debugger views for GDB, LLDB and Visual Studio; Clang `-Wdangling` warnings for
-references into temporaries; and `import result;` as a C++20 module (see below).
+- **Rust's `Result`, complete.** Every method of `std::result::Result` with the same name and
+  meaning (`map`, `and_then`, `unwrap_or_else`, `inspect_err`, `transpose`, `flatten`, ...), its
+  traits (comparison, hashing, `Debug` formatting, iteration, `collect`, `sum`, `product`) and
+  Rust's panic messages. `Result<void, E>` and `Result<T&, E>` work. See
+  `docs/rust-to-cpp.md` for every item.
+- **Rust's `?`, portable.** `RESULT_TRY_ASSIGN(auto x, f());` on every compiler, the expression
+  `RESULT_TRY(f())` on GCC and Clang, and `co_await f()` in coroutines. It works on `Result`,
+  `std::expected` (C++23), `std::optional`, `result::Option` and any type you teach it with
+  `result::try_traits`. Errors convert like Rust's `From`. Examples: `try`, `coroutine`,
+  `try_anything`, `propagate`.
+- **Rust's `Option`.** `result::Option<T>` with every method (`filter`, `zip`, `xor_`, `take_if`,
+  `get_or_insert_with`, ...), `Some` and `None`, `Option<T&>`, and `?`. It converts to and from
+  `std::optional` and has its method names, so it can replace one. Example: `option_type`.
+- **Errors with context, like anyhow.** `result::Error` holds a chain of messages and where the
+  error started, in one pointer. `fail("unknown flag `{}`", f)` checks its format string at
+  compile time, `RESULT_ENSURE` and `RESULT_BAIL` are `ensure!` and `bail!`, `r.context("...")`
+  adds a message, and exceptions, `std::error_code` and formattable errors convert into it. `{:#}`
+  prints the whole chain. Examples: `errors`, `exit_codes`.
+- **Every error at once.** `result::collect_all` and `result::zip_all` keep every error instead of
+  the first, for validation, and `Error::join` merges them. Example: `validate`.
+- **`main` and exit codes.** `RESULT_MAIN(run)` exits like Rust's `main`. `BasicError<Kind>` gives
+  errors a kind (the innermost one wins), and `exit_code_of(kind)` or a `result::termination<E>`
+  specialization turns it into the exit status. Example: `exit_codes`.
+- **Interop.** `std::expected` (C++23) both ways and its method names, exceptions
+  (`result::try_call`, `r.unwrap_or_throw()`), `errno` and `std::errc` (`result::from_errno`,
+  `result::from_errc(std::from_chars(...))`). Examples: `interop`, `exceptions`, `optional`.
+- **Small and fast.** `?` costs the same as hand-written error codes, `and_then` the same as
+  `std::expected`'s, and both far less than exceptions once errors happen (see Benchmarks below).
+  `Option<T&>` is one pointer, and `result::niche_traits` makes `Option<T>` and
+  `Result<void, E>` as small as `T` and `E`, like Rust's niche optimization. Example: `niche`.
+- **Formatting.** `std::format("{}", r)`, `std::cout << r` and their wide versions print `Ok(3)`,
+  `Err("boom")`, `Some(3)`, `None`. Examples: `basics`, `wide_format`.
+- **Tooling.** Debugger views for GDB, LLDB and Visual Studio; Clang `-Wdangling` warnings for
+  references into temporaries; and `import result;` as a C++20 module (see below).
 
 ## Usage
 
@@ -86,9 +77,13 @@ result = "^1"
 - A failed `unwrap`/`expect` panics with Rust's message: by default it throws
   `result::BadResultAccess`, or prints and aborts without exceptions (`RESULT_NO_EXCEPTIONS`).
   `result::set_panic_handler` installs your own.
-- `#define RESULT_NO_FORMAT` leaves `<format>` out, which halves the include cost (not with
-  `<result/error.hpp>`).
-- Coming from `std::expected`? Read [`docs/from-expected.md`](docs/from-expected.md).
+- Members that only copy, move or compare payloads (`ok`, `unwrap_or`, `and_`, `==`, the
+  constructors, ...) are `noexcept` whenever those operations are, so `Result<int, Code>` and
+  `Option<int>` never throw. Members that can panic (`unwrap`, `expect`, `operator*`, ...) are
+  never `noexcept`, as a panic throws.
+- `#define RESULT_NO_FORMAT` leaves `<format>` out, which cuts the include cost by about a third
+  (not with `<result/error.hpp>`).
+- Coming from `std::expected`? Read `docs/from-expected.md`.
 
 ## Compilers, debuggers and modules
 
@@ -142,61 +137,71 @@ Each is one small program; run it with `cx run --example <name>`.
 
 ## Benchmarks
 
-`cx bench --profile release` (and `--profile release-cxx23` for the `std::expected` rows) runs
-three Google Benchmark programs in `benches/`. The numbers below are nanoseconds, **GCC 15.2 /
-Clang 21.1**, on an Intel Core Ultra 5 226V under Linux, measured on 2026-12-19. The arguments
-are the share of inputs that fail. Lower is better; differences under about 5% are noise.
+`cx bench --profile release-cxx23` runs three Google Benchmark programs in `benches/`; the rows
+not marked C++23 measure the same with `--profile release`. The numbers below are nanoseconds,
+**GCC 15.2 / Clang 21.1**, on an Intel Core Ultra 5 226V under Linux, measured on 2026-12-19
+with each benchmark pinned to one core (`taskset -c 2`), median of 9 runs. The arguments are the
+share of inputs that fail. Lower is better; differences under about 5% are noise.
 
 **Error handling styles** (`benches/runtime.cpp`): parse two numbers and add them, per call.
 
 | Style | 0% fail | 1% fail | 50% fail |
 | --- | --- | --- | --- |
-| Error codes (`bool` + out parameter) | 9.0 / 7.5 | 9.4 / 7.4 | 5.4 / 4.4 |
-| `Result`, `RESULT_TRY_ASSIGN` | 11.2 / 8.9 | 11.2 / 8.8 | 6.5 / 5.5 |
-| `Result`, `and_then` | 12.0 / 10.0 | 12.0 / 9.5 | 6.9 / 5.8 |
-| `Result`, `co_await` | 26.2 / 18.2 | 26.8 / 18.9 | 26.2 / 15.6 |
-| `std::expected`, `and_then` (C++23) | 8.9 / 8.5 | 9.6 / 8.1 | 5.5 / 4.9 |
-| Exceptions | 7.0 / 8.2 | 18.8 / 18.4 | 757.6 / 594.6 |
+| Error codes (`bool` + out parameter) | 5.5 / 4.6 | 5.7 / 5.0 | 3.3 / 2.8 |
+| `Result`, `RESULT_TRY_ASSIGN` | 5.5 / 4.6 | 5.9 / 4.5 | 3.3 / 2.8 |
+| `Result`, `and_then` | 5.4 / 5.1 | 5.7 / 5.0 | 3.3 / 3.1 |
+| `Result`, `co_await` | 10.5 / 8.4 | 10.7 / 8.4 | 8.9 / 8.6 |
+| `std::expected`, `and_then` (C++23) | 5.6 / 5.2 | 5.9 / 5.1 | 3.4 / 3.0 |
+| Exceptions | 4.8 / 5.2 | 12.1 / 11.5 | 463.7 / 376.5 |
 
-- `?` and `and_then` cost about 20% more than error codes here, with both compilers; v1.0.0
-  measures the same. With GCC, `std::expected` is faster than `Result` in this loop.
-- `co_await` costs 2 to 4 times `RESULT_TRY_ASSIGN` (each call is a coroutine, whose frame is
-  allocated unless the compiler elides it): use it for convenience, not in hot loops.
-- Exceptions are cheapest when nothing fails, and about 100 times slower than error codes or `?`
-  when half the inputs fail.
+- `?` costs the same as error codes, with both compilers. `and_then` costs the same as
+  `std::expected`'s `and_then`; with Clang, both chains cost about 10% more than `?`.
+- `co_await` costs about twice as much as `RESULT_TRY_ASSIGN`: each call is a coroutine, with a
+  frame. Frames are recycled per thread, so a call doesn't reach the heap, but the coroutine
+  machinery remains: use it for convenience, not in hot loops.
+- Exceptions are cheapest when nothing fails, and more than 100 times slower than error codes or
+  `?` when half the inputs fail.
 
 **New features** (`benches/features.cpp`), per input:
 
 | Benchmark | 0% fail | 1% fail | 50% fail |
 | --- | --- | --- | --- |
-| `Option`: `filter`, `map`, `unwrap_or` | 4.7 / 5.0 | 4.8 / 4.9 | 3.6 / 3.6 |
-| `std::optional`, the same by hand | 9.0 / 4.5 | 8.9 / 4.6 | 4.9 / 3.1 |
-| `RESULT_TRY_ASSIGN` on `std::expected` (C++23) | 9.2 / 8.2 | 9.4 / 7.9 | 5.4 / 4.6 |
-| `std::expected`, early returns by hand | 9.0 / 7.8 | 9.4 / 7.6 | 5.3 / 4.5 |
-| `Result<int, enum>` | 4.5 / 3.7 | 4.8 / 3.6 | 3.6 / 2.8 |
-| `Result<int, std::string>` | 4.7 / 3.7 | 5.0 / 3.7 | 11.9 / 9.4 |
-| `Result<int, Error>` with `fail` and `.context()` | 4.5 / 6.0 | 5.3 / 6.9 | 52.7 / 59.6 |
-| `collect` (stops at the first error) | 5.2 / 3.7 | 0.41 / 0.25 | 0.02 / 0.02 |
-| `collect_all` (keeps every error) | 5.8 / 4.0 | 5.68 / 3.78 | 4.52 / 3.24 |
+| `Option`: `filter`, `map`, `unwrap_or` | 2.9 / 3.0 | 3.0 / 2.9 | 2.2 / 2.2 |
+| `std::optional`: `and_then`, `transform`, `value_or` (C++23) | 2.9 / 2.9 | 2.9 / 2.8 | 2.2 / 2.1 |
+| `std::optional`, the same by hand | 2.9 / 2.8 | 3.0 / 2.7 | 2.1 / 1.9 |
+| `RESULT_TRY_ASSIGN` on `std::expected` (C++23) | 5.5 / 5.1 | 5.8 / 5.2 | 3.3 / 3.0 |
+| `std::expected`, early returns by hand | 5.5 / 4.9 | 5.8 / 4.7 | 3.3 / 2.8 |
+| `Result<int, enum>` | 2.8 / 2.3 | 2.9 / 2.3 | 2.2 / 1.7 |
+| `Result<int, std::string>` | 3.0 / 2.3 | 3.2 / 2.2 | 7.0 / 5.7 |
+| `Result<int, Error>` with `fail` and `.context()` | 2.8 / 3.6 | 3.3 / 4.2 | 31.9 / 38.0 |
+| `collect` (stops at the first error) | 3.2 / 2.3 | 0.25 / 0.16 | 0.01 / 0.01 |
+| `collect_all` (keeps every error) | 3.6 / 2.5 | 3.5 / 2.4 | 2.7 / 2.0 |
 
-- `Option`'s methods cost 7–16% more than the hand-written `std::optional` code with Clang; GCC
-  compiles the hand-written loop worse, so `Option` comes out ahead there.
-- `?` on a `std::expected` costs the same as writing the early returns by hand.
-- `result::Error` costs nothing extra while nothing fails (with GCC; about 1.6 times an enum
-  error with Clang, as its `Result` isn't trivially copyable). A failure costs about 100 ns: the
-  message is formatted and the error and its context are allocated. Use an enum error in hot
+- `Option`'s methods cost the same as `std::optional`'s with GCC. With Clang they cost up to 16%
+  more than the hand-written loop, and up to 7% more than `std::optional`'s methods.
+- With GCC 15, a `const std::optional` local can make a loop twice as slow: GCC stores it to the
+  stack in two parts and reads it back in one, which stalls the CPU. `const` locals of `Option`
+  and `Result` don't hit this.
+- `?` on a `std::expected` costs the same as writing the early returns by hand with GCC, and up
+  to 10% more with Clang.
+- `result::Error` costs nothing extra while nothing fails with GCC, and about 1.6 times an enum
+  error with Clang, as its `Result` isn't trivially copyable. A failure costs 60 to 70 ns: the
+  message is formatted, and the error and its context are allocated. Use an enum error in hot
   loops where failures are common.
 - `collect` stops reading at the first error, so its per-input cost falls as errors get common;
   `collect_all` always reads everything.
 
 **Niche storage**: summing 1 Mi `Option<Fd>` (4 bytes each, with a `niche_traits`) takes
-**305 / 261 µs**, against **535 / 441 µs** for `std::optional<Fd>` (8 bytes each): half the
-memory, about 40% less time.
+**192 / 163 µs**, against **346 / 304 µs** for `std::optional<Fd>` (8 bytes each): half the
+memory, about 45% less time.
 
 **Generated code** (`benches/codegen.cpp`, `cx asm benches/codegen.cpp <function> --release`):
-`unwrap()` on an `Ok` takes 1.1 / 1.2 ns, a `map`/`and_then`/`map_err` chain 1.2 / 1.9 ns, and two
-`RESULT_TRY_ASSIGN` steps 2.2 / 2.7 ns, against 4.0 / 4.2 ns for the same two steps written with
-`if` and `unwrap_unchecked`.
+`unwrap()` on an `Ok` takes 0.69 / 0.69 ns, a `map`/`and_then`/`map_err` chain 0.71 / 1.13 ns, and
+two `RESULT_TRY_ASSIGN` steps 1.38 / 1.60 ns. The same two steps written by hand take 2.85 / 1.60
+ns. Clang compiles both into the same instructions. GCC turns the hand-written second check into
+a branch, which the benchmark's one-in-eight failures make mispredict, and `RESULT_TRY_ASSIGN`'s
+into a conditional move; when nothing fails, the hand-written version is the faster one (1.12
+against 1.31 ns). Neither is faster in general.
 
 ## Development
 

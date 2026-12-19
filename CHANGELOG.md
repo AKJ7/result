@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.2.0 - 2026-12-19
+
+### Added
+
+- The rest of `std::expected`'s interface, so more code moves over unchanged: `Result` is built
+  from, assigned from and compared with a `std::unexpected` (C++23), and has the `std::in_place`
+  and `std::unexpect` (C++23) constructors, `error_or`, `emplace` and `unexpected_type`. A bare
+  value still doesn't convert to a `Result`: write `Ok(x)`. `docs/from-expected.md` maps every
+  member of `std::expected` to `Result`, with examples.
+
+### Changed
+
+- `co_await` in `Result` and `Option` coroutines is about a third faster: each thread recycles
+  coroutine frames (up to 1 KiB, at most 4 of each size class) instead of allocating every call
+  on the heap. Builds with AddressSanitizer allocate every frame, as before.
+- Members that only copy, move or compare payloads are `noexcept` exactly when those operations
+  are: the `Err` and converting constructors, `ok`, `err`, `unwrap_or`, `unwrap_or_default`,
+  `into_ok`, `into_err`, `and_`, `or_`, `xor_`, `zip`, `flatten`, `copied`, `cloned`, `clone`,
+  `into_iter`, `to_expected`, `insert`, `emplace`, `take`, `replace`, `Some`, the comparisons,
+  `from_expected`, `ok_or` and what `?` and `co_await` call. `from_errno` and `from_errno_void`
+  are `noexcept`. Members that can panic stay without `noexcept`, as a panic throws.
+- `map` marks its error path `[[unlikely]]`. With Clang, an `and_then` chain ending in `map` was
+  about 10% slower than the same chain on `std::expected`; it now costs the same. GCC is unchanged.
+
+### Fixed
+
+- Converting a `result::Error` into a `BasicError<Kind>` by moving was `noexcept`, but it
+  allocates: running out of memory there ended the program instead of throwing `std::bad_alloc`.
+- `benches/runtime.cpp` called the `Result` steps through a function pointer and the
+  `std::expected` step directly, so `Result` looked up to 25% slower than `std::expected`. Both
+  are inlined now, and cost the same.
+- `benches/features.cpp` and `benches/codegen.cpp` compared against hand-written code that GCC
+  compiles badly for reasons unrelated to the library (a `const std::optional` local, a
+  mispredicted branch), so `Option` and `RESULT_TRY_ASSIGN` looked up to twice as fast as the
+  code they replace. The hand-written versions are fixed, a C++23 `std::optional` method chain
+  is added, and the README's benchmark numbers are measured again.
+
 ## 1.1.0 - 2026-12-19
 
 ### Added

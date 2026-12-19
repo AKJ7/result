@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include <compare>
 #include <memory>
 #include <optional>
 #include <type_traits>
@@ -159,13 +160,33 @@ template <class E, class K>
 concept kinded_error = requires(std::remove_cvref_t<E> e, K k) { std::move(e).with_kind(k); };
 
 /**
+ * @brief Whether constructing the error payload `E` from `Arg`, directly or through
+ * `error_from`, can't throw.
+ */
+template <class E, class Arg>
+[[nodiscard]] constexpr bool nothrow_error_constructible() noexcept {
+    if constexpr (std::is_reference_v<E>) {
+        return true;
+    } else if constexpr (std::is_constructible_v<E, Arg>) {
+        return std::is_nothrow_constructible_v<E, Arg>;
+    } else if constexpr (has_error_from<E, Arg>) {
+        using Converted = decltype(error_from<E, std::remove_cvref_t<Arg>>::convert(std::declval<Arg>()));
+        return noexcept(error_from<E, std::remove_cvref_t<Arg>>::convert(std::declval<Arg>())) &&
+               std::is_nothrow_constructible_v<E, Converted>;
+    } else {
+        return false;
+    }
+}
+
+/**
  * @brief Constructs the stored form of payload `T` at `where` from `args`.
  *
  * @param where the union member to construct.
  * @param args nothing for `void`, one lvalue for a reference, constructor arguments otherwise.
  */
 template <class T, class... Args>
-constexpr void construct_payload(stored_t<T>* where, Args&&... args) {
+constexpr void construct_payload(stored_t<T>* where, Args&&... args) noexcept(
+    std::is_void_v<T> || std::is_reference_v<T> || std::is_nothrow_constructible_v<stored_t<T>, Args&&...>) {
     if constexpr (std::is_void_v<T>) {
         std::construct_at(where);
     } else if constexpr (std::is_reference_v<T>) {
@@ -182,7 +203,7 @@ constexpr void construct_payload(stored_t<T>* where, Args&&... args) {
  * `error_from` when `E` can't be constructed from it directly.
  */
 template <class E, class Arg>
-constexpr void construct_error(stored_t<E>* where, Arg&& arg) {
+constexpr void construct_error(stored_t<E>* where, Arg&& arg) noexcept(nothrow_error_constructible<E, Arg&&>()) {
     if constexpr (payload_constructible<E, Arg&&>) {
         construct_payload<E>(where, std::forward<Arg>(arg));
     } else {
@@ -229,5 +250,45 @@ struct extract<Self, void> {
 /** @copydoc extract */
 template <class Self, class T>
 using extract_t = typename extract<Self, T>::type;
+
+/**
+ * @brief Whether building a `To` from the payload `P` of a `Result` or `Option` accessed as `Self`
+ * can't throw: what `noexcept` says for the members that copy or move a payload out.
+ *
+ * A `void` payload has nothing to construct from, so it never throws; neither does binding a
+ * reference.
+ *
+ * @tparam Pre arguments that come before the payload, such as `std::in_place_t`.
+ */
+template <class To, class Self, class P, class... Pre>
+[[nodiscard]] constexpr bool nothrow_from_payload() noexcept {
+    if constexpr (std::is_void_v<P>) {
+        return true;
+    } else {
+        return std::is_nothrow_constructible_v<To, Pre..., forward_like_t<Self, P>>;
+    }
+}
+
+/** @brief Whether comparing payloads `A` and `B` with `==` can't throw; `void` payloads are always equal. */
+template <class A, class B>
+[[nodiscard]] constexpr bool nothrow_equal() noexcept {
+    if constexpr (std::is_void_v<A> || std::is_void_v<B>) {
+        return true;
+    } else {
+        return noexcept(static_cast<bool>(std::declval<const std::remove_reference_t<A>&>() ==
+                                          std::declval<const std::remove_reference_t<B>&>()));
+    }
+}
+
+/** @brief Whether comparing payloads `A` and `B` with `<=>` can't throw; `void` payloads are always equal. */
+template <class A, class B>
+[[nodiscard]] constexpr bool nothrow_three_way() noexcept {
+    if constexpr (std::is_void_v<A> || std::is_void_v<B>) {
+        return true;
+    } else {
+        return noexcept(std::declval<const std::remove_reference_t<A>&>() <=>
+                        std::declval<const std::remove_reference_t<B>&>());
+    }
+}
 
 } // namespace result::detail

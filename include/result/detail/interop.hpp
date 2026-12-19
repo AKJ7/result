@@ -25,6 +25,28 @@ namespace result {
 // --- std::expected ------------------------------------------------------------------------------
 
 #if defined(__cpp_lib_expected)
+namespace detail {
+
+/** @brief True for every `std::expected<T, E>`. */
+template <class T>
+inline constexpr bool is_expected_v = false;
+template <class T, class E>
+inline constexpr bool is_expected_v<std::expected<T, E>> = true;
+
+/** @brief Whether `from_expected` can't throw: building the `Result` from the `std::expected` `Exp`'s payload. */
+template <class Exp>
+[[nodiscard]] constexpr bool nothrow_from_expected() noexcept {
+    using V = std::remove_cvref_t<Exp>;
+    constexpr bool error = std::is_nothrow_constructible_v<typename V::error_type, decltype(std::declval<Exp&&>().error())>;
+    if constexpr (std::is_void_v<typename V::value_type>) {
+        return error;
+    } else {
+        return error && std::is_nothrow_constructible_v<typename V::value_type, decltype(*std::declval<Exp&&>())>;
+    }
+}
+
+} // namespace detail
+
 /**
  * @brief Converts a `std::expected<T, E>` (C++23) into a `Result<T, E>`.
  *
@@ -34,8 +56,8 @@ namespace result {
  * @return the equivalent `Result`.
  */
 template <class Exp>
-    requires requires { typename std::remove_cvref_t<Exp>::unexpected_type; }
-[[nodiscard]] constexpr auto from_expected(Exp&& e) {
+    requires detail::is_expected_v<std::remove_cvref_t<Exp>>
+[[nodiscard]] constexpr auto from_expected(Exp&& e) noexcept(detail::nothrow_from_expected<Exp>()) {
     using V = std::remove_cvref_t<Exp>;
     using R = Result<typename V::value_type, typename V::error_type>;
     if (!e.has_value()) {
@@ -65,7 +87,9 @@ template <class Exp>
  */
 template <class Opt, class G>
     requires detail::is_optional_v<std::remove_cvref_t<Opt>>
-[[nodiscard]] constexpr auto ok_or(Opt&& opt, G&& error) {
+[[nodiscard]] constexpr auto ok_or(Opt&& opt, G&& error) noexcept(
+    std::is_nothrow_constructible_v<typename std::remove_cvref_t<Opt>::value_type, decltype(*std::declval<Opt&&>())> &&
+    std::is_nothrow_constructible_v<std::remove_cvref_t<G>, G&&>) {
     using R = Result<typename std::remove_cvref_t<Opt>::value_type, std::remove_cvref_t<G>>;
     if (opt.has_value()) {
         return R(in_place_ok, *std::forward<Opt>(opt));
@@ -187,7 +211,7 @@ template <class Ex, class Fn>
  */
 template <class T>
     requires std::is_integral_v<T> || std::is_pointer_v<T>
-[[nodiscard]] Result<T, std::error_code> from_errno(T ret) {
+[[nodiscard]] Result<T, std::error_code> from_errno(T ret) noexcept {
     const int saved = errno;
     bool failed = false;
     if constexpr (std::is_pointer_v<T>) {
@@ -211,7 +235,7 @@ template <class T>
  * @param ret the return value; `-1` means failure.
  * @return `Ok()`, or `Err(std::error_code(errno, std::generic_category()))`.
  */
-[[nodiscard]] inline Result<void, std::error_code> from_errno_void(int ret) {
+[[nodiscard]] inline Result<void, std::error_code> from_errno_void(int ret) noexcept {
     const int saved = errno;
     if (ret == -1) {
         return Result<void, std::error_code>(in_place_err, saved, std::generic_category());

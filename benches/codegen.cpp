@@ -6,7 +6,9 @@
 // What to expect at -O2/-O3:
 // - unwrap_ok: a test of the flag and a load; the panic is a call to a cold function.
 // - chain: no calls at all; the three steps are inlined into branches.
-// - try_assign: the same code as the hand-written error-code version, try_code.
+// - try_assign: the same code as the early returns written by hand, try_by_hand, with Clang. GCC
+//   adds a few instructions, as `?` builds a new `Err` from the error instead of returning the
+//   operand; both take the same time.
 // - size_of_*: the sizes in the comments.
 
 #include <benchmark/benchmark.h>
@@ -45,17 +47,16 @@ extern "C" {
     return Ok(x + y);
 }
 
-[[gnu::noinline]] bool try_code(int a, int b, int& out) {
+[[gnu::noinline]] R try_by_hand(int a, int b) {
     const R x = step(a);
     if (x.is_err()) {
-        return false;
+        return x;
     }
     const R y = step(b);
     if (y.is_err()) {
-        return false;
+        return y;
     }
-    out = x.unwrap_unchecked() + y.unwrap_unchecked();
-    return true;
+    return Ok(x.unwrap_unchecked() + y.unwrap_unchecked());
 }
 }
 
@@ -84,11 +85,10 @@ void BM_TryAssign(benchmark::State& state) {
     }
 }
 
-void BM_TryCode(benchmark::State& state) {
+void BM_TryByHand(benchmark::State& state) {
     int i = 0;
-    int out = 0;
     for (auto _ : state) {
-        benchmark::DoNotOptimize(try_code(i, (i & 7) - 1, out));
+        benchmark::DoNotOptimize(try_by_hand(i, (i & 7) - 1));
         ++i;
     }
 }
@@ -98,6 +98,6 @@ void BM_TryCode(benchmark::State& state) {
 BENCHMARK(BM_UnwrapOk)->Arg(1);
 BENCHMARK(BM_Chain);
 BENCHMARK(BM_TryAssign);
-BENCHMARK(BM_TryCode);
+BENCHMARK(BM_TryByHand);
 
 BENCHMARK_MAIN();

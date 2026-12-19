@@ -183,9 +183,10 @@ public:
 
     /** @brief An error of a kind from an error without one; it has no kind yet. */
     ///@{
+    // Not noexcept: the node of an error with a kind is another type, so it is allocated anew.
     template <class K = Kind>
         requires(!std::is_void_v<K>)
-    BasicError(BasicError<void>&& other) noexcept // NOLINT(google-explicit-constructor)
+    BasicError(BasicError<void>&& other) // NOLINT(google-explicit-constructor)
         : node_(other.node_ ? std::make_unique<Node>() : nullptr) {
         if (node_) {
             node_->messages = std::move(other.node_->messages);

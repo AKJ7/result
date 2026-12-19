@@ -2,8 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 
@@ -80,6 +82,10 @@ TEST(ExpectedSpellings, SameAsRustNames) {
     EXPECT_EQ(ok.transform([](int x) { return x + 1; }), Ok(5));
     EXPECT_EQ(err.transform_error([](const std::string& e) { return e + "!"; }), Err(std::string("e!")));
     EXPECT_THROW((void)err.value(), result::BadResultAccess);
+    EXPECT_EQ(R(std::in_place, 4), Ok(4));
+    EXPECT_EQ(err.error_or("fallback"), "e");
+    EXPECT_EQ(ok.error_or("fallback"), "fallback");
+    EXPECT_EQ(R(Err(std::string("moved"))).error_or(""), "moved");
 
     struct Point {
         int x;
@@ -88,6 +94,32 @@ TEST(ExpectedSpellings, SameAsRustNames) {
     EXPECT_EQ(p->x, 7);
     p->x = 8;
     EXPECT_EQ(p.unwrap().x, 8);
+}
+
+template <class R, class Arg>
+concept emplaceable = requires(R r, Arg a) { r.emplace(a); };
+
+TEST(ExpectedSpellings, Emplace) {
+    Result<std::string_view, int> r = Err(1);
+    std::string_view& v = r.emplace("ready");
+    EXPECT_EQ(v, "ready");
+    EXPECT_EQ(r, Ok(std::string_view("ready")));
+    r.emplace("again", 3);
+    EXPECT_EQ(r, Ok(std::string_view("aga")));
+
+    int a = 1;
+    int b = 2;
+    Result<int&, int> ref = Ok(std::ref(a));
+    ref.emplace(b); // rebinds, as assigning Ok(std::ref(b)) does
+    EXPECT_EQ(&ref.unwrap(), &b);
+    EXPECT_EQ(a, 1);
+
+    Result<void, int> v_err = Err(5);
+    v_err.emplace();
+    EXPECT_TRUE(v_err.is_ok());
+
+    // Only when building the value can't throw, as for std::expected.
+    static_assert(!emplaceable<Result<std::string, int>, const char*>);
 }
 
 TEST(Contains, ComparesWithoutTags) {
