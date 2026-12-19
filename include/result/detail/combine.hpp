@@ -1,7 +1,7 @@
 /**
  * @file combine.hpp
- * @brief Combining several `Result`s (`zip`, `zip_with`) and returning a `Result` from `main`
- * (Rust's `Termination`).
+ * @brief Combining several `Result`s (`zip`, `zip_all`, `zip_with`) and returning a `Result` from
+ * `main` (Rust's `Termination` and `ExitCode`).
  *
  * Included by `result.hpp`; don't include it directly.
  */
@@ -15,6 +15,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace result {
 
@@ -92,6 +93,43 @@ template <class First, class... Rest>
 }
 
 /**
+ * @brief Like `zip`, but keeps every error instead of the first: for validating several
+ * independent inputs at once.
+ *
+ * @code
+ * Result<std::tuple<Host, Port>, std::vector<ConfigError>> both =
+ *     result::zip_all(get_host(cfg), get_port(cfg));
+ * @endcode
+ *
+ * @param first the first `Result`, copied from an lvalue and moved from an rvalue.
+ * @param results the other `Result`s, likewise; they must share the first one's error type.
+ * @return `Ok(tuple of the values)`, or `Err` with every error in argument order.
+ */
+template <class First, class... Rest>
+    requires detail::result_type<First> && (detail::result_type<Rest> && ...)
+[[nodiscard]] constexpr auto zip_all(First&& first, Rest&&... results) {
+    static_assert(detail::same_errors_v<First, Rest...>,
+                  "zip_all: every Result must have the same error type; convert them with map_err first");
+    using E = std::remove_cvref_t<typename std::remove_cvref_t<First>::error_type>;
+    using Tuple = decltype(std::tuple_cat(std::declval<detail::zip_part_t<First>>(),
+                                          std::declval<detail::zip_part_t<Rest>>()...));
+    using R = Result<Tuple, std::vector<E>>;
+    std::vector<E> errors;
+    auto take_error = [&errors](auto&& r) {
+        if (r.is_err()) {
+            errors.push_back(std::forward<decltype(r)>(r).unwrap_err_unchecked());
+        }
+    };
+    take_error(std::forward<First>(first));
+    (take_error(std::forward<Rest>(results)), ...);
+    if (!errors.empty()) {
+        return R(in_place_err, std::move(errors));
+    }
+    return R(in_place_ok, std::tuple_cat(detail::zip_value(std::forward<First>(first)),
+                                         detail::zip_value(std::forward<Rest>(results))...));
+}
+
+/**
  * @brief Calls `f` with the values of several `Result`s, if they are all `Ok`.
  *
  * @code
@@ -111,22 +149,99 @@ template <class Fn, class... Rs>
 }
 
 /**
+ * @brief An exit status for the `Ok` of a `Result` returned from `main`: Rust's `ExitCode`.
+ *
+ * `Result<ExitCode, E>` exits with the wrapped status on `Ok`; a function returning `ExitCode`
+ * works with `RESULT_MAIN` too.
+ */
+struct ExitCode {
+    /** @brief The status passed to the system. */
+    int value;
+
+    /** @brief Wraps a status. */
+    constexpr explicit ExitCode(int status) noexcept : value(status) {}
+
+    /** @brief The status for success, 0. */
+    static const ExitCode SUCCESS;
+    /** @brief The status for a failure, 1. */
+    static const ExitCode FAILURE;
+
+    friend constexpr bool operator==(ExitCode, ExitCode) noexcept = default;
+};
+
+inline constexpr ExitCode ExitCode::SUCCESS{0};
+inline constexpr ExitCode ExitCode::FAILURE{1};
+
+/**
+ * @brief How a `Result` returned from `main` reports an error of type `E`: Rust's `Termination`
+ * for the error side.
+ *
+ * Specialize it to choose the error output and the exit status:
+ *
+ * @code
+ * template <>
+ * struct result::termination<AppError> {
+ *     static int report(const AppError& e) {
+ *         std::fprintf(stderr, "error: %s\n", e.what());
+ *         return e.exit_status();
+ *     }
+ * };
+ * @endcode
+ *
+ * The primary template has no `report`, which means the default: print `Error: <Debug of the
+ * error>` to `stderr` and exit with 1. `<result/error.hpp>` provides one for `BasicError`.
+ *
+ * @tparam E the error type, without references or cv-qualifiers.
+ */
+template <class E>
+struct termination {};
+
+namespace detail {
+
+/** @brief Whether `termination<E>` has a `report`. */
+template <class E>
+concept has_termination = requires(const E& e) {
+    { termination<E>::report(e) } -> std::convertible_to<int>;
+};
+
+} // namespace detail
+
+/**
  * @brief The exit status for a `Result` returned from `main`: Rust's `Termination`.
  *
- * For an `Err` it prints `Error: <Debug of the error>` to `stderr`, as Rust does.
+ * `Ok` exits with 0, or with the wrapped status of an `Ok(ExitCode)`. `Err` calls
+ * `termination<E>::report` when there is a specialization; otherwise it prints
+ * `Error: <Debug of the error>` to `stderr`, as Rust does, and exits with 1.
  *
  * @param r the `Result`.
- * @return 0 for an `Ok`, 1 for an `Err`.
+ * @return the exit status.
  */
 template <class T, class E>
 [[nodiscard]] int exit_code(const Result<T, E>& r) {
     if (r.is_ok()) {
-        return 0;
+        if constexpr (std::is_same_v<std::remove_cvref_t<T>, ExitCode>) {
+            return r.as_ref().unwrap_unchecked().value;
+        } else {
+            return 0;
+        }
     }
-    const std::string text = "Error: " + detail::debug_string(r.as_ref().unwrap_err_unchecked()) + "\n";
-    std::fputs(text.c_str(), stderr);
-    return 1;
+    using V = std::remove_cvref_t<E>;
+    if constexpr (detail::has_termination<V>) {
+        return static_cast<int>(termination<V>::report(r.as_ref().unwrap_err_unchecked()));
+    } else {
+        const std::string text = "Error: " + detail::debug_string(r.as_ref().unwrap_err_unchecked()) + "\n";
+        std::fputs(text.c_str(), stderr);
+        return 1;
+    }
 }
+
+/**
+ * @brief The exit status of an `ExitCode` returned from `main`.
+ *
+ * @param code the status.
+ * @return `code.value`.
+ */
+[[nodiscard]] constexpr int exit_code(ExitCode code) noexcept { return code.value; }
 
 namespace detail {
 
@@ -137,6 +252,8 @@ int run_main(Fn&& f, int argc, char** argv) {
         return exit_code(std::invoke(std::forward<Fn>(f), std::span<char*>(argv, static_cast<std::size_t>(argc))));
     } else {
         static_assert(std::is_invocable_v<Fn>, "RESULT_MAIN: the function must take std::span<char*> or nothing");
+        static_assert(result_type<std::invoke_result_t<Fn>> || std::is_same_v<std::invoke_result_t<Fn>, ExitCode>,
+                      "RESULT_MAIN: the function must return a Result or an ExitCode");
         return exit_code(std::invoke(std::forward<Fn>(f)));
     }
 }
@@ -148,8 +265,10 @@ int run_main(Fn&& f, int argc, char** argv) {
  * @def RESULT_MAIN(fn)
  * @brief Defines `main` to call `fn` and exit like a Rust `main` returning a `Result`.
  *
- * `fn` takes the command line as `std::span<char*>`, or nothing, and returns a `Result`. `Ok`
- * exits with 0; `Err` prints `Error: <Debug of the error>` to `stderr` and exits with 1.
+ * `fn` takes the command line as `std::span<char*>`, or nothing, and returns a `Result` or an
+ * `ExitCode`. `Ok` exits with 0 (or the status of an `Ok(ExitCode)`); `Err` prints
+ * `Error: <Debug of the error>` to `stderr` and exits with 1, unless a `termination<E>`
+ * specialization says otherwise. See `exit_code`.
  *
  * @code
  * Result<void, AppError> run(std::span<char*> args);

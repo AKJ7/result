@@ -8,11 +8,19 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#include <version>
+
+#if defined(__cpp_lib_expected)
+#include <expected>
+#endif
 
 namespace result {
 
 template <class T, class E>
 class Result;
+
+template <class T>
+class Option;
 
 /**
  * @brief An `Ok` value waiting to become a `Result<T, E>`.
@@ -45,6 +53,25 @@ template <class E>
 struct ErrTag {
     /** @brief The error, moved into the `Result` when the tag converts. */
     E value;
+
+#if defined(__cpp_lib_expected)
+    /**
+     * @brief Converts to a `std::expected` holding the error (C++23), so `return Err(e);` and
+     * `RESULT_TRY` also work in functions that return `std::expected`.
+     */
+    ///@{
+    template <class U, class G>
+        requires std::is_constructible_v<G, const E&>
+    constexpr operator std::expected<U, G>() const& { // NOLINT(google-explicit-constructor)
+        return std::expected<U, G>(std::unexpect, value);
+    }
+    template <class U, class G>
+        requires std::is_constructible_v<G, E&&>
+    constexpr operator std::expected<U, G>() && { // NOLINT(google-explicit-constructor)
+        return std::expected<U, G>(std::unexpect, std::forward<E>(value));
+    }
+    ///@}
+#endif
 };
 
 /**

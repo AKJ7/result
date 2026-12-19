@@ -7,7 +7,9 @@
 #pragma once
 
 #include <concepts>
+#include <cstddef>
 #include <iterator>
+#include <limits>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -52,6 +54,16 @@ constexpr void append(C& c, V&& value) {
 /** @brief The adaptor `collect_to` returns. */
 template <template <class...> class C>
 struct CollectTo {};
+
+/** @brief The adaptor `collect_all_to` returns. */
+template <template <class...> class C>
+struct CollectAllTo {
+    std::size_t max_errors;
+};
+
+/** @brief The error container `collect_all` returns: `Errors`, or `std::vector<E>` for `void`. */
+template <class Errors, class Rng>
+using errors_t = std::conditional_t<std::is_void_v<Errors>, std::vector<range_error_t<Rng>>, Errors>;
 
 } // namespace detail
 
@@ -118,6 +130,89 @@ template <template <class...> class C>
 template <detail::result_range Rng, template <class...> class C>
 [[nodiscard]] constexpr auto operator|(Rng&& rng, detail::CollectTo<C>) {
     return collect<C<detail::range_value_t<Rng>>>(std::forward<Rng>(rng));
+}
+
+/**
+ * @brief Collects a range of `Result`s into one `Result`, keeping every error: for validation,
+ * which should report all problems at once.
+ *
+ * Unlike `collect`, it reads the whole range (up to `max_errors` errors), so every side effect of
+ * the range happens.
+ *
+ * @code
+ * Result<std::vector<Package>, std::vector<ParseError>> all =
+ *     result::collect_all<std::vector<Package>>(entries | std::views::transform(parse_entry));
+ * @endcode
+ *
+ * @tparam C the container for the values, as for `collect`; `void` keeps none.
+ * @tparam Errors the container for the errors; `std::vector` of the error type by default.
+ * @param rng the range of `Result`s.
+ * @param max_errors stop reading after this many errors; no limit by default.
+ * @return `Ok(container)` with every value if there was no error, otherwise `Err` with every error
+ * in order.
+ */
+template <class C, class Errors = void, detail::result_range Rng>
+[[nodiscard]] constexpr Result<C, detail::errors_t<Errors, Rng>> collect_all(
+    Rng&& rng, std::size_t max_errors = std::numeric_limits<std::size_t>::max()) {
+    using Errs = detail::errors_t<Errors, Rng>;
+    using R = Result<C, Errs>;
+    static_assert(!detail::result_type<C>,
+                  "collect_all: name the container, not the Result: collect_all<std::vector<int>>(range)");
+    Errs errors;
+    std::size_t error_count = 0;
+    if constexpr (std::is_void_v<C>) {
+        for (auto&& r : rng) {
+            if (r.is_err()) {
+                detail::append(errors, std::forward<decltype(r)>(r).unwrap_err_unchecked());
+                if (++error_count >= max_errors) {
+                    break;
+                }
+            }
+        }
+        if (error_count != 0) {
+            return R(in_place_err, std::move(errors));
+        }
+        return R(in_place_ok);
+    } else {
+        C out;
+        for (auto&& r : rng) {
+            if (r.is_err()) {
+                detail::append(errors, std::forward<decltype(r)>(r).unwrap_err_unchecked());
+                if (++error_count >= max_errors) {
+                    break;
+                }
+            } else if (error_count == 0) {
+                detail::append(out, std::forward<decltype(r)>(r).unwrap_unchecked());
+            }
+        }
+        if (error_count != 0) {
+            return R(in_place_err, std::move(errors));
+        }
+        return R(in_place_ok, std::move(out));
+    }
+}
+
+/**
+ * @brief A range adaptor for `collect_all`, deducing the container's element type.
+ *
+ * @code
+ * auto all = entries | std::views::transform(parse_entry) | result::collect_all_to<std::vector>();
+ * // Result<std::vector<Package>, std::vector<ParseError>>
+ * @endcode
+ *
+ * @tparam C a container template taking the element type as its first argument.
+ * @param max_errors stop reading after this many errors; no limit by default.
+ */
+template <template <class...> class C>
+[[nodiscard]] constexpr detail::CollectAllTo<C> collect_all_to(
+    std::size_t max_errors = std::numeric_limits<std::size_t>::max()) noexcept {
+    return {max_errors};
+}
+
+/** @brief Applies `collect_all_to`: `range | result::collect_all_to<std::vector>()`. */
+template <detail::result_range Rng, template <class...> class C>
+[[nodiscard]] constexpr auto operator|(Rng&& rng, detail::CollectAllTo<C> adaptor) {
+    return collect_all<C<detail::range_value_t<Rng>>>(std::forward<Rng>(rng), adaptor.max_errors);
 }
 
 /**

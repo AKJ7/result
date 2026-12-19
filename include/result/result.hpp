@@ -1746,6 +1746,84 @@ public:
     }
     ///@}
 
+    // --- error context (with <result/error.hpp>) ------------------------------------------------
+
+    /**
+     * @brief Adds a message to the error, keeping the old one as its cause: anyhow's `context()`.
+     *
+     * Needs `<result/error.hpp>`. The error becomes a `result::Error` (a `BasicError<Kind>` stays
+     * one), so any error that converts to `Error` works: strings, exceptions, `std::error_code`,
+     * formattable types.
+     *
+     * @code
+     * RESULT_TRY_ASSIGN(auto text, read_file(p).context("failed to read the config"));
+     * @endcode
+     *
+     * @param msg the message, anything a `std::string` can be built from.
+     * @return `Result<T, Error>`: the value unchanged, or the error with `msg` outermost.
+     */
+    ///@{
+    template <class Msg>
+        requires detail::context_error<E> && std::constructible_from<std::string, Msg &&>
+    [[nodiscard]] constexpr auto context(Msg&& msg) const& {
+        std::string text(std::forward<Msg>(msg));
+        return context_impl(*this, [&text] { return std::move(text); });
+    }
+    template <class Msg>
+        requires detail::context_error<E> && std::constructible_from<std::string, Msg &&>
+    [[nodiscard]] constexpr auto context(Msg&& msg) && {
+        std::string text(std::forward<Msg>(msg));
+        return context_impl(std::move(*this), [&text] { return std::move(text); });
+    }
+    ///@}
+
+    /**
+     * @brief Like `context`, with the message computed only for an `Err`: anyhow's
+     * `with_context()`.
+     *
+     * @code
+     * parse(text).with_context([&] { return std::format("failed to parse `{}`", path); });
+     * @endcode
+     *
+     * @param f called with no arguments, only for an `Err`; returns the message.
+     * @return `Result<T, Error>`: the value unchanged, or the error with `f()` outermost.
+     */
+    ///@{
+    template <class Fn>
+        requires detail::context_error<E> && std::is_invocable_v<Fn &&>
+    [[nodiscard]] constexpr auto with_context(Fn&& f) const& {
+        return context_impl(*this, std::forward<Fn>(f));
+    }
+    template <class Fn>
+        requires detail::context_error<E> && std::is_invocable_v<Fn &&>
+    [[nodiscard]] constexpr auto with_context(Fn&& f) && {
+        return context_impl(std::move(*this), std::forward<Fn>(f));
+    }
+    ///@}
+
+    /**
+     * @brief Gives the error a kind, unless it already has one (the innermost kind wins): for
+     * `Result<T, BasicError<Kind>>`, with `<result/error.hpp>`.
+     *
+     * @param kind the kind for an error that has none yet.
+     * @return the same `Result`, with the kind set on an `Err`.
+     */
+    ///@{
+    template <class K>
+        requires detail::kinded_error<E, K> && (!std::is_reference_v<E>) && std::is_copy_constructible_v<Result>
+    [[nodiscard]] constexpr Result with_kind(K kind) const& {
+        return clone().with_kind(kind);
+    }
+    template <class K>
+        requires detail::kinded_error<E, K> && (!std::is_reference_v<E>)
+    [[nodiscard]] constexpr Result with_kind(K kind) && {
+        if (ok_) {
+            return std::move(*this);
+        }
+        return Result(in_place_err, std::move(err_).with_kind(kind));
+    }
+    ///@}
+
 #if defined(__cpp_lib_expected)
     /**
      * @brief Converts to `std::expected<T, E>` (C++23), copying or moving the payload.
@@ -2188,6 +2266,21 @@ private:
         }
     }
 
+    template <class Self, class Fn>
+    static constexpr auto context_impl(Self&& self, Fn&& message) {
+        using Traits = detail::context_traits<std::remove_cvref_t<E>>;
+        using R = Result<T, typename Traits::error>;
+        if (self.ok_) {
+            if constexpr (std::is_void_v<T>) {
+                return R(in_place_ok);
+            } else {
+                return R(in_place_ok, value_of(std::forward<Self>(self)));
+            }
+        }
+        return R(in_place_err, Traits::convert(error_of(std::forward<Self>(self)))
+                                   .context(std::string(std::invoke(std::forward<Fn>(message)))));
+    }
+
 #if defined(__cpp_lib_expected)
     template <class Self>
     static constexpr std::expected<T, E> to_expected_impl(Self&& self) {
@@ -2352,6 +2445,7 @@ std::basic_ostream<char, Traits>& operator<<(std::basic_ostream<char, Traits>& o
 #include "detail/collect.hpp"
 #include "detail/combine.hpp"
 #include "detail/interop.hpp"
+#include "detail/try.hpp"
 
 /// @cond RESULT_STD_SPECIALIZATIONS
 // Hashes a `Result` from its variant and payload, when both payloads are hashable. `Ok(x)` and
@@ -2457,11 +2551,13 @@ inline constexpr std::range_format std::format_kind<result::Result<T, E>> = std:
 
 /** @cond RESULT_INTERNAL */
 #define RESULT_DETAIL_CHECK_RESULT(tmp)                                                                                   \
-    static_assert(::result::detail::result_type<decltype(tmp)>, "RESULT_TRY needs an expression of type Result")
+    static_assert(::result::detail::tryable<decltype(tmp)>,                                                               \
+                  "RESULT_TRY needs a Result, std::expected, std::optional, result::Option or a type with a "             \
+                  "result::try_traits specialization")
 
 #define RESULT_DETAIL_RETURN_ERR(tmp)                                                                                     \
-    if ((tmp).is_err()) {                                                                                                 \
-        return ::result::Err(::std::move(tmp).unwrap_err_unchecked());                                                    \
+    if (::result::detail::try_is_break(tmp)) {                                                                            \
+        return ::result::detail::try_residual(::std::move(tmp));                                                          \
     }
 
 #define RESULT_DETAIL_TRY(tmp, ...)                                                                                       \
@@ -2469,14 +2565,14 @@ inline constexpr std::range_format std::format_kind<result::Result<T, E>> = std:
         auto&& tmp = (__VA_ARGS__);                                                                                       \
         RESULT_DETAIL_CHECK_RESULT(tmp);                                                                                  \
         RESULT_DETAIL_RETURN_ERR(tmp)                                                                                     \
-        ::std::move(tmp).unwrap_unchecked();                                                                              \
+        ::result::detail::try_continue(::std::move(tmp));                                                                 \
     })
 
 #define RESULT_DETAIL_TRY_ASSIGN(tmp, decl, ...)                                                                          \
     auto&& tmp = (__VA_ARGS__);                                                                                           \
     RESULT_DETAIL_CHECK_RESULT(tmp);                                                                                      \
     RESULT_DETAIL_RETURN_ERR(tmp)                                                                                         \
-    decl = ::std::move(tmp).unwrap_unchecked()
+    decl = ::result::detail::try_continue(::std::move(tmp))
 
 #define RESULT_DETAIL_TRY_VOID(tmp, ...)                                                                                  \
     do {                                                                                                                  \
@@ -2492,8 +2588,10 @@ inline constexpr std::range_format std::format_kind<result::Result<T, E>> = std:
  * @brief Rust's `?` operator: the `Ok` value of `expr`, or returns its error from the enclosing
  * function.
  *
- * The enclosing function must return a `Result` whose error type can be built from `expr`'s
- * (directly, or through `error_from`).
+ * `expr` may be a `Result`, a `std::expected`, a `std::optional`, a `result::Option` or any type
+ * with a `result::try_traits` specialization. For a `Result` or a `std::expected`, the enclosing
+ * function must return a `Result` (or, in C++23, a `std::expected`) whose error type can be built
+ * from `expr`'s (directly, or through `error_from`); for an optional, an optional.
  *
  * @code
  * Result<Config, ConfigError> load(const std::filesystem::path& p) {
@@ -2520,8 +2618,8 @@ inline constexpr std::range_format std::format_kind<result::Result<T, E>> = std:
  * RESULT_TRY_ASSIGN(const User& user, find(users, id));
  * @endcode
  *
- * Works on every compiler. It expands to several statements, so it can't be the body of an `if`
- * without braces.
+ * Works on every compiler, with the same operands as `RESULT_TRY`. It expands to several
+ * statements, so it can't be the body of an `if` without braces.
  */
 #define RESULT_TRY_ASSIGN(decl, ...)                                                                                      \
     RESULT_DETAIL_TRY_ASSIGN(RESULT_DETAIL_CAT(result_try_, __COUNTER__), decl, __VA_ARGS__)

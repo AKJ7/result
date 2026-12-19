@@ -1,6 +1,6 @@
 /**
  * @file coro.hpp
- * @brief `co_await` as Rust's `?` operator, in coroutines that return a `Result`.
+ * @brief `co_await` as Rust's `?` operator, in coroutines that return a `Result` or an `Option`.
  *
  * @code
  * #include <result/coro.hpp>
@@ -13,9 +13,11 @@
  * }
  * @endcode
  *
- * A function returning `Result<T, E>` becomes such a coroutine as soon as it uses `co_await` or
- * `co_return`; other functions are unaffected. The awaited `Result`s' errors convert to `E` like
- * `RESULT_TRY`'s do (constructors or `error_from`). End the coroutine with `co_return` and a value
+ * A function returning `Result<T, E>` (or `Option<T>`) becomes such a coroutine as soon as it uses
+ * `co_await` or `co_return`; other functions are unaffected. Anything `RESULT_TRY` accepts can be
+ * awaited (a `Result`, a `std::expected`, a `std::optional`, an `Option`, or a type with a
+ * `try_traits` specialization), and errors convert to `E` like `RESULT_TRY`'s do (constructors or
+ * `error_from`). End the coroutine with `co_return` and a value
  * that converts to `Result<T, E>` (`Ok(x)`, `Err(e)`, another `Result`, or a bare value of type
  * `T`); `co_return Ok();` for `Result<void, E>`.
  *
@@ -36,6 +38,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "option.hpp"
 #include "result.hpp"
 
 namespace result {
@@ -81,34 +84,35 @@ private:
 inline thread_local DeferredFrameFree deferred_frame_free;
 #endif
 
-template <class T, class E>
-class ResultPromise;
+template <class Ret>
+class TryPromise;
 
 /**
- * @brief What a `Result` coroutine returns to its caller before converting to the `Result`.
+ * @brief What a `Result` (or `Option`) coroutine returns to its caller before converting to
+ * `Ret`.
  *
  * It owns the storage the promise writes the result into, and tells the promise when it moves.
  * The coroutine has finished by the time it converts.
  */
-template <class T, class E>
-class ResultReturn {
+template <class Ret>
+class TryReturn {
 public:
-    explicit ResultReturn(ResultPromise<T, E>& promise) noexcept : promise_(&promise) { promise.connect(*this); }
+    explicit TryReturn(TryPromise<Ret>& promise) noexcept : promise_(&promise) { promise.connect(*this); }
 
-    ResultReturn(ResultReturn&& other) noexcept
+    TryReturn(TryReturn&& other) noexcept
         : value_(std::move(other.value_)), exception_(std::move(other.exception_)), promise_(other.promise_) {
         if (promise_ != nullptr && !value_.has_value() && !exception_) {
             promise_->connect(*this);
         }
         other.promise_ = nullptr;
     }
-    ResultReturn(const ResultReturn&) = delete;
-    ResultReturn& operator=(const ResultReturn&) = delete;
-    ResultReturn& operator=(ResultReturn&&) = delete;
-    ~ResultReturn() = default;
+    TryReturn(const TryReturn&) = delete;
+    TryReturn& operator=(const TryReturn&) = delete;
+    TryReturn& operator=(TryReturn&&) = delete;
+    ~TryReturn() = default;
 
     /** @brief The coroutine's result; rethrows an exception that left the coroutine. */
-    operator Result<T, E>() && { // NOLINT(google-explicit-constructor)
+    operator Ret() && { // NOLINT(google-explicit-constructor)
         if (exception_) {
             std::rethrow_exception(exception_);
         }
@@ -119,55 +123,80 @@ public:
     }
 
 private:
-    friend class ResultPromise<T, E>;
-    std::optional<Result<T, E>> value_;
+    friend class TryPromise<Ret>;
+    std::optional<Ret> value_;
     std::exception_ptr exception_;
-    ResultPromise<T, E>* promise_;
+    TryPromise<Ret>* promise_;
 };
 
-/** @brief The promise of a coroutine returning `Result<T, E>`. */
+/** @brief The payload type a bare `co_return x;` constructs in place, `void` when there is none. */
+template <class Ret>
+struct bare_value {
+    using type = void;
+};
 template <class T, class E>
-class ResultPromise {
+struct bare_value<Result<T, E>> {
+    using type = T;
+};
+
+template <class R>
+class TryAwaiter;
+
+/** @brief The promise of a coroutine returning `Ret`, a `Result` or an `Option`. */
+template <class Ret>
+class TryPromise {
 public:
-    ResultReturn<T, E> get_return_object() noexcept { return ResultReturn<T, E>(*this); }
+    TryReturn<Ret> get_return_object() noexcept { return TryReturn<Ret>(*this); }
 
     /** @brief The body runs right away, like a function's. */
     std::suspend_never initial_suspend() const noexcept { return {}; }
     /** @brief The frame frees itself when the body ends. */
     std::suspend_never final_suspend() const noexcept { return {}; }
 
-    /** @brief `co_return x;` for anything that converts to the `Result`. */
+    /** @brief `co_return x;` for anything that converts to `Ret`. */
     template <class U>
-        requires std::is_constructible_v<Result<T, E>, U&&>
+        requires std::is_constructible_v<Ret, U&&>
     void return_value(U&& value) {
         out_->emplace(std::forward<U>(value));
     }
 
-    /** @brief `co_return x;` with a bare value of type `T`. */
-    template <class U>
-        requires(!std::is_constructible_v<Result<T, E>, U &&> && !std::is_void_v<T> &&
-                 payload_constructible<T, U &&>)
+    /** @brief `co_return x;` with a bare value of a `Result`'s type `T`. */
+    template <class U, class T = typename bare_value<Ret>::type>
+        requires(!std::is_constructible_v<Ret, U &&> && !std::is_void_v<T> && payload_constructible<T, U &&>)
     void return_value(U&& value) {
         out_->emplace(in_place_ok, std::forward<U>(value));
     }
 
     /**
-     * @brief Keeps an exception that left the body, to rethrow it from the conversion to `Result`
-     * once the frame is gone. (Rethrowing here would leave the frame suspended for someone to
-     * destroy, which GCC doesn't do.)
+     * @brief `co_await x` for anything `?` accepts (see `try_traits`): resumes with its value, or
+     * ends the coroutine with its residual.
+     */
+    template <class R>
+        requires tryable<R>
+    TryAwaiter<R> await_transform(R&& r) noexcept {
+        static_assert(std::is_constructible_v<Ret, decltype(try_residual(std::declval<R&&>()))>,
+                      "co_await: the awaited value's error (its try_traits residual) doesn't convert to the "
+                      "coroutine's return type");
+        return TryAwaiter<R>(std::forward<R>(r));
+    }
+
+    /**
+     * @brief Keeps an exception that left the body, to rethrow it from the conversion to `Ret` once
+     * the frame is gone. (Rethrowing here would leave the frame suspended for someone to destroy,
+     * which GCC doesn't do.)
      */
     void unhandled_exception() noexcept { *exception_out_ = std::current_exception(); }
 
     /** @brief Writes the results into `r`'s storage from now on. */
-    void connect(ResultReturn<T, E>& r) noexcept {
+    void connect(TryReturn<Ret>& r) noexcept {
         out_ = &r.value_;
         exception_out_ = &r.exception_;
     }
 
-    /** @brief Stores an error that a `co_await` returned early with. */
-    template <class G>
-    void set_error(G&& error) {
-        out_->emplace(Err(std::forward<G>(error)));
+    /** @brief Stores the residual (`Err(e)`, `std::nullopt`) that a `co_await` returned early with. */
+    template <class Residual>
+    void set_residual(Residual&& residual) {
+        out_->emplace(std::forward<Residual>(residual));
     }
 
 #if defined(__GNUC__) && !defined(__clang__)
@@ -181,43 +210,44 @@ public:
 #endif
 
 private:
-    friend class ResultReturn<T, E>;
-    std::optional<Result<T, E>>* out_ = nullptr;
+    friend class TryReturn<Ret>;
+    std::optional<Ret>* out_ = nullptr;
     std::exception_ptr* exception_out_ = nullptr;
 };
 
-/** @brief Satisfied by the promises of `Result` coroutines. */
+/** @brief Satisfied by the promises of `Result` and `Option` coroutines. */
 template <class P>
-inline constexpr bool is_result_promise_v = false;
-template <class T, class E>
-inline constexpr bool is_result_promise_v<ResultPromise<T, E>> = true;
+inline constexpr bool is_try_promise_v = false;
+template <class Ret>
+inline constexpr bool is_try_promise_v<TryPromise<Ret>> = true;
 
 /**
- * @brief Awaits a `Result`: resumes with its value, or ends the coroutine with its error.
+ * @brief Awaits anything `?` accepts: resumes with its value, or ends the coroutine with its
+ * residual.
  *
- * @tparam R the awaited `Result`, possibly a reference to one.
+ * @tparam R the awaited type, possibly a reference to it.
  */
 template <class R>
-class ResultAwaiter {
+class TryAwaiter {
 public:
-    explicit ResultAwaiter(R&& r) noexcept : result_(std::forward<R>(r)) {}
+    explicit TryAwaiter(R&& r) noexcept : operand_(std::forward<R>(r)) {}
 
-    /** @brief An `Ok` resumes at once. */
-    [[nodiscard]] bool await_ready() const noexcept { return result_.is_ok(); }
+    /** @brief A value resumes at once. */
+    [[nodiscard]] bool await_ready() const { return !try_is_break(operand_); }
 
-    /** @brief An `Err` is stored in the promise, and the coroutine is destroyed. */
+    /** @brief The residual is stored in the promise, and the coroutine is destroyed. */
     template <class P>
     void await_suspend(std::coroutine_handle<P> handle) {
-        static_assert(is_result_promise_v<P>, "co_await on a Result needs a coroutine that returns a Result");
-        handle.promise().set_error(std::forward<R>(result_).unwrap_err_unchecked());
+        static_assert(is_try_promise_v<P>, "co_await on a Result needs a coroutine that returns a Result or an Option");
+        handle.promise().set_residual(try_residual(std::forward<R>(operand_)));
         handle.destroy();
     }
 
-    /** @brief The value, moved out of an rvalue `Result`. */
-    decltype(auto) await_resume() { return std::forward<R>(result_).unwrap_unchecked(); }
+    /** @brief The value, moved out of an rvalue operand. */
+    decltype(auto) await_resume() { return try_continue(std::forward<R>(operand_)); }
 
 private:
-    R&& result_;
+    R&& operand_;
 };
 
 } // namespace detail
@@ -225,13 +255,16 @@ private:
 /**
  * @brief Makes a `Result` awaitable inside a coroutine that returns a `Result`.
  *
+ * Coroutines that return a `Result` or an `Option` accept any operand of `?` through their
+ * promise's `await_transform`; this operator remains for code that names it.
+ *
  * @param r the `Result`; its value is moved out when it is an rvalue.
  * @return the awaiter.
  */
 template <class R>
     requires detail::result_type<R>
-[[nodiscard]] detail::ResultAwaiter<R> operator co_await(R&& r) noexcept {
-    return detail::ResultAwaiter<R>(std::forward<R>(r));
+[[nodiscard]] detail::TryAwaiter<R> operator co_await(R&& r) noexcept {
+    return detail::TryAwaiter<R>(std::forward<R>(r));
 }
 
 } // namespace result
@@ -240,6 +273,12 @@ template <class R>
 // Functions returning `Result<T, E>` that use `co_await` or `co_return` are `Result` coroutines.
 template <class T, class E, class... Args>
 struct std::coroutine_traits<result::Result<T, E>, Args...> {
-    using promise_type = result::detail::ResultPromise<T, E>;
+    using promise_type = result::detail::TryPromise<result::Result<T, E>>;
+};
+
+// Functions returning `Option<T>` that use `co_await` or `co_return` are `Option` coroutines.
+template <class T, class... Args>
+struct std::coroutine_traits<result::Option<T>, Args...> {
+    using promise_type = result::detail::TryPromise<result::Option<T>>;
 };
 /// @endcond

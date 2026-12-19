@@ -52,6 +52,16 @@ inline constexpr bool is_optional_v = false;
 template <class T>
 inline constexpr bool is_optional_v<std::optional<T>> = true;
 
+/** @brief True for every `result::Option<T>`. */
+template <class T>
+inline constexpr bool is_option_v = false;
+template <class T>
+inline constexpr bool is_option_v<Option<T>> = true;
+
+/** @brief Satisfied by `Option` types, ignoring references and cv-qualifiers. */
+template <class T>
+concept option_type = is_option_v<std::remove_cvref_t<T>>;
+
 /** @brief Whether a pointer to `From` converts to a pointer to `To`: a reference can bind without a temporary. */
 template <class To, class From>
 concept binds_reference = std::is_lvalue_reference_v<From> &&
@@ -85,6 +95,22 @@ concept error_constructible = payload_constructible<E, Arg> || (!std::is_referen
 /** @brief Whether the construction of `error_constructible` is implicit. */
 template <class E, class Arg>
 concept error_convertible = payload_convertible<E, Arg> || (!std::is_reference_v<E> && has_error_from<E, Arg>);
+
+/**
+ * @brief How `Result::context` turns an error `E` into an error that carries context: defined by
+ * `<result/error.hpp>` (`using error = ...; static error convert(E)`). Empty here, which leaves
+ * `context`, `with_context` and `with_kind` out until that header is included.
+ */
+template <class E>
+struct context_traits {};
+
+/** @brief Whether `Result::context` can add context to an error of type `E`. */
+template <class E>
+concept context_error = requires { typename context_traits<std::remove_cvref_t<E>>::error; };
+
+/** @brief Whether an error of type `E` has a kind of type `K` (see `BasicError`). */
+template <class E, class K>
+concept kinded_error = requires(std::remove_cvref_t<E> e, K k) { std::move(e).with_kind(k); };
 
 /**
  * @brief Constructs the stored form of payload `T` at `where` from `args`.

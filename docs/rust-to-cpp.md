@@ -2,7 +2,8 @@
 
 Every public item of Rust's `std::result` (as of Rust 1.100), its C++ spelling, and where the two
 differ. `R` is a `result::Result<T, E>`. All of it is in `<result/result.hpp>`, except `co_await`
-(`<result/coro.hpp>`).
+(`<result/coro.hpp>`), Rust's `Option` (`<result/option.hpp>`, see [below](#option)) and the
+anyhow-style error type (`<result/error.hpp>`, see [below](#error-handling-like-anyhow)).
 
 ## The rules that apply everywhere
 
@@ -12,8 +13,9 @@ differ. `R` is a `result::Result<T, E>`. All of it is in `<result/result.hpp>`, 
 - **`self` is a value category.** Where Rust consumes `self`, C++ has overloads: on an rvalue (a
   temporary or `std::move(r)`) the payload is moved out; on an lvalue it is passed by reference or
   copied and `r` is unchanged. `unwrap()` on an lvalue returns a reference into `r`.
-- **`Option` is `std::optional`.** For references, `std::optional<std::reference_wrapper<T>>`
-  (`std::optional<T&>` from C++26).
+- **`ok()` and `err()` return `std::optional`.** For references,
+  `std::optional<std::reference_wrapper<T>>` (`std::optional<T&>` from C++26). It converts to
+  `result::Option` (below), which has all of Rust's `Option` methods.
 - **`()` is `void`** for the value type (`Result<void, E>`); for the error type, use
   `result::Unit`.
 - **References** are payloads too: `Result<T&, E>`, made with `Ok(std::ref(x))`. They rebind on
@@ -61,7 +63,8 @@ differ. `R` is a `result::Result<T, E>`. All of it is in `<result/result.hpp>`, 
 | `FromIterator` | `result::collect<C>(range)`, `range \| result::collect_to<std::vector>()` |
 | `Sum`, `Product` | `result::sum(range)`, `result::product(range)` |
 | `IntoIterator` | `begin()`/`end()`: `for (auto& v : r)` |
-| `Termination` | `result::exit_code(r)`, `RESULT_MAIN(fn)` |
+| `Termination` | `result::exit_code(r)`, `RESULT_MAIN(fn)`; a `result::termination<E>` specialization chooses the output and exit status for an error type |
+| `ExitCode` | `result::ExitCode`; `Result<ExitCode, E>` exits with it on `Ok` |
 | `#[must_use]` | `[[nodiscard]]` |
 
 ## The `?` operator
@@ -72,6 +75,12 @@ differ. `R` is a `result::Result<T, E>`. All of it is in `<result/result.hpp>`, 
 | `f()?;` | `RESULT_TRY_VOID(f());` |
 | `g(f()?)` | `g(RESULT_TRY(f()))` (GCC and Clang) or `g(co_await f())` in a coroutine (`<result/coro.hpp>`) |
 | `impl From<E1> for E2` | a constructor of `E2` from `E1`, or a `result::error_from<E2, E1>` specialization |
+| `Try`, `FromResidual` | a `result::try_traits<R>` specialization: `is_break`, `continue_value`, `residual` |
+
+The operand may be a `Result`, a `std::expected` (C++23), a `std::optional`, a `result::Option`, or
+any type with a `try_traits` specialization. As in Rust, an optional's `?` returns `None` and only
+works in a function returning an optional; a `Result`'s or `std::expected`'s returns `Err(e)`,
+which converts to a `Result` or (C++23) a `std::expected`.
 
 `#define RESULT_SHORT_MACROS` adds `TRY`, `TRY_ASSIGN` and `TRY_VOID`.
 
@@ -81,6 +90,9 @@ differ. `R` is a `result::Result<T, E>`. All of it is in `<result/result.hpp>`, 
 - `result::zip(r1, r2, ...)`, `result::zip_with(f, r1, r2, ...)`: combine results with the same
   error type.
 - `result::partition(range)`: the values and the errors, both kept.
+- `result::collect_all<C>(range)`, `range | result::collect_all_to<std::vector>()` and
+  `result::zip_all(r1, r2, ...)`: like `collect` and `zip`, but `Err` holds every error, for
+  validation that reports all problems at once.
 - `r.contains(x)`, `r.contains_err(e)`.
 - `std::expected` interop: `result::from_expected(e)`, `r.to_expected()` (C++23), and
   `std::expected`'s method names (see [from-expected.md](from-expected.md)).
@@ -89,6 +101,55 @@ differ. `R` is a `result::Result<T, E>`. All of it is in `<result/result.hpp>`, 
 - C APIs: `result::from_errno(ret)`, `result::from_errno_void(ret)`, `result::from_errc(...)`.
 - `std::optional`: `result::ok_or(opt, e)`, `result::ok_or_else(opt, f)` (Rust's
   `Option::ok_or`).
+
+## `Option`
+
+`<result/option.hpp>` has Rust's `std::option::Option<T>` as `result::Option<T>`, with the same
+rules as `Result` (value categories, panics, `Debug`). `Some(x)` makes one, `None` is the empty one
+(it is `std::nullopt`, so it also empties a `std::optional`), and `Option<T&>` holds a reference.
+
+| Rust | C++ | Notes |
+| --- | --- | --- |
+| `is_some()`, `is_none()`, `is_some_and(f)`, `is_none_or(f)` | same | |
+| `as_ref()`, `as_mut()`, `as_deref()`, `as_deref_mut()` | same | |
+| `expect(msg)`, `unwrap()`, `unwrap_or(d)`, `unwrap_or_else(f)`, `unwrap_or_default()`, `unwrap_unchecked()` | same | `expect`'s message is the whole panic message, as in Rust |
+| `map(f)`, `inspect(f)`, `map_or(d, f)`, `map_or_else(d, f)`, `map_or_default(f)` | same | `map` with a `void` function gives `Option<Unit>` |
+| `ok_or(e)`, `ok_or_else(f)` | same | return a `Result` |
+| `and(o)`, `or(o)`, `xor(o)` | `and_(o)`, `or_(o)`, `xor_(o)` | C++ keywords |
+| `and_then(f)`, `or_else(f)`, `filter(p)` | same | |
+| `insert(v)`, `get_or_insert(v)`, `get_or_insert_default()`, `get_or_insert_with(f)` | same | return a reference to the value |
+| `take()`, `take_if(p)`, `replace(v)` | same | |
+| `zip(o)`, `zip_with(o, f)`, `unzip()` | same | Rust's tuples are `std::pair` |
+| `copied()`, `cloned()`, `transpose()`, `flatten()` | same | |
+| `iter()`, `iter_mut()`, `into_iter()`, `IntoIterator` | same, `begin()`/`end()` | |
+| `PartialEq`, `PartialOrd`, `Hash`, `Debug` | `==`, `<=>`, `std::hash`, `std::formatter`, `operator<<` | `None` is less than every `Some` |
+| `FromIterator`, `Sum`, `Product` | `result::collect<C>(range)`, `result::sum(range)`, `result::product(range)` | |
+| `?` | `RESULT_TRY_ASSIGN`, `co_await` | in functions returning an `Option` or a `std::optional` |
+
+It converts to and from `std::optional` implicitly and has `std::optional`'s spellings
+(`has_value()`, `value()`, `value_or()`, `*o`, `o->m`, `transform()`, `reset()`, `emplace()`), so it
+can replace one. It also compares with a bare value (`o == 3`), as `std::optional` does.
+
+## Error handling like anyhow
+
+`<result/error.hpp>` has `result::Error`, an owning error with a chain of messages, for
+applications (anyhow's `Error`). It needs `<format>`.
+
+| anyhow | C++ |
+| --- | --- |
+| `anyhow::Error` | `result::Error`, one pointer in size; `result::BasicError<Kind>` adds a kind (an enum) |
+| `anyhow!("...", x)` | `result::Error(std::format(...))`, or `result::fail("...", x)`, which is `Err(...)` |
+| `bail!(...)`, `ensure!(cond, ...)` | `RESULT_BAIL(...)`, `RESULT_ENSURE(cond, ...)` |
+| `.context(msg)`, `.with_context(f)` | `r.context(msg)`, `r.with_context(f)`, on any `Result` whose error converts to `Error` |
+| `?` converting any `std::error::Error` | `RESULT_TRY` converts exceptions, `std::error_code`, error-code enums and formattable types |
+| `e.chain()`, `e.root_cause()` | same |
+| `e.downcast_ref::<T>()`, `e.is::<T>()` | `e.downcast<T>()` (a pointer), `e.is<T>()`; no RTTI needed |
+| `{}`, `{:#}` / `{:?}` | `{}` prints the chain on one line; `{:#}` one message per line, with where the error was created |
+
+The kind is for programs that map errors to exit codes: `fail(Kind::Network, "...")` sets it,
+`r.with_kind(k)` sets it unless an inner error already did (the innermost kind wins), and
+`RESULT_MAIN` exits with `exit_code_of(kind)` when the kind's namespace declares that function.
+`Error::join(errors)` merges the errors of `collect_all` into one.
 
 ## Not ported
 
