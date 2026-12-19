@@ -139,6 +139,20 @@ static_assert(!noexcept(std::declval<const RT&>() == std::declval<const RT&>()))
 static_assert(!noexcept(std::declval<const RT&>() <=> std::declval<const RT&>()));
 static_assert(!noexcept(std::declval<const RT&>().contains(CompareThrows())));
 
+// The std::expected spellings.
+static_assert(noexcept(std::declval<RI&>().emplace(1)) && noexcept(std::declval<Result<void, int>&>().emplace()));
+static_assert(noexcept(std::declval<const RI&>().error_or(0)));
+static_assert(noexcept(std::declval<RE&&>().error_or(CopyThrows())) && !noexcept(std::declval<const RE&>().error_or(CopyThrows())));
+static_assert(std::is_nothrow_constructible_v<RI, std::in_place_t, int>);
+static_assert(!std::is_nothrow_constructible_v<RC, std::in_place_t, const CopyThrows&>);
+#if defined(__cpp_lib_expected)
+static_assert(std::is_nothrow_constructible_v<RI, std::unexpected<int>&&>);
+static_assert(std::is_nothrow_constructible_v<RE, std::unexpected<CopyThrows>&&>);
+static_assert(!std::is_nothrow_constructible_v<RE, const std::unexpected<CopyThrows>&>);
+static_assert(std::is_nothrow_constructible_v<RI, std::unexpect_t, int>);
+static_assert(noexcept(std::declval<const RI&>() == std::unexpected(1)));
+#endif
+
 // A reference payload is only pointed to, never copied.
 static_assert(noexcept(std::declval<const Result<CopyThrows&, int>&>().into_iter()));
 

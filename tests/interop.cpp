@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <type_traits>
 
 #if defined(__cpp_lib_expected)
 #include <expected>
@@ -60,6 +61,58 @@ TEST(Expected, SameGenericCode) {
     using Y = Result<int, int>;
     EXPECT_EQ(expected_style(X(2)), expected_style(Y(Ok(2))));
     EXPECT_EQ(expected_style(X(std::unexpected(5))), expected_style(Y(Err(5))));
+}
+
+template <class X>
+concept from_expected_accepts = requires(X x) { result::from_expected(x); };
+
+Result<int, std::string> parse_digit(char c) {
+    if (c < '0' || c > '9') {
+        return std::unexpected(std::string("not a digit"));
+    }
+    return Ok(c - '0');
+}
+
+TEST(Unexpected, ConstructsAnErr) {
+    EXPECT_EQ(parse_digit('7'), Ok(7));
+    EXPECT_EQ(parse_digit('x'), Err(std::string("not a digit")));
+
+    const std::unexpected<std::string> u("copied");
+    Result<int, std::string> copied = u;
+    EXPECT_EQ(copied, Err(std::string("copied")));
+    EXPECT_EQ(u.error(), "copied");
+
+    Result<int, std::string> converted = std::unexpected("from a literal"); // const char* to std::string
+    EXPECT_EQ(converted, Err(std::string("from a literal")));
+    Result<int, AppError> through_error_from = std::unexpected(7); // error_from<AppError, int>
+    EXPECT_EQ(through_error_from, Err(AppError{"code 7"}));
+
+    Result<int, std::unique_ptr<int>> move_only = std::unexpected(std::make_unique<int>(4));
+    EXPECT_EQ(*move_only.unwrap_err(), 4);
+
+    Result<void, int> void_err = std::unexpected(3);
+    EXPECT_EQ(void_err, Err(3));
+}
+
+TEST(Unexpected, AssignsAndCompares) {
+    Result<std::string, int> r = Ok(std::string("ok"));
+    r = std::unexpected(2);
+    EXPECT_EQ(r, std::unexpected(2));
+    EXPECT_FALSE(r == std::unexpected(3));
+    r = Ok(std::string("ok again"));
+    EXPECT_FALSE(r == std::unexpected(2));
+}
+
+TEST(Unexpected, ExpectedSpellings) {
+    Result<int, std::string> r(std::unexpect, 3, 'x');
+    EXPECT_EQ(r, Err(std::string("xxx")));
+    static_assert(std::is_same_v<Result<int, std::string>::unexpected_type, std::unexpected<std::string>>);
+
+    // A reference error never binds to a std::unexpected that may be a temporary.
+    static_assert(!std::is_constructible_v<Result<int, const std::string&>, const std::unexpected<std::string>&>);
+    static_assert(!std::is_constructible_v<Result<int, const std::string&>, std::unexpected<std::string>&&>);
+    // from_expected takes a std::expected only, even though Result has an unexpected_type too.
+    static_assert(!from_expected_accepts<Result<int, int>>);
 }
 #else
 TEST(Expected, NeedsCxx23) { GTEST_SKIP() << "std::expected needs C++23: run with --profile cxx23"; }

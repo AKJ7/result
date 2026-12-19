@@ -298,6 +298,10 @@ public:
     /** @brief The same `Result` with another value type. */
     template <class U>
     using rebind = Result<U, E>;
+#if defined(__cpp_lib_expected)
+    /** @brief `std::expected`'s name for the error wrapper: `std::unexpected<E>` (C++23). */
+    using unexpected_type = std::unexpected<E>;
+#endif
 
     // --- construction ---------------------------------------------------------------------------
 
@@ -392,6 +396,57 @@ public:
         : flag_(false) {
         detail::construct_error<E>(std::addressof(err_), tag.value);
     }
+
+    /**
+     * @brief `std::expected`'s spelling of `Result(in_place_ok, args...)`: constructs the `Ok`
+     * value in place.
+     *
+     * @param args the value's constructor arguments; nothing for `void`, one lvalue for a reference.
+     */
+    template <class... Args>
+        requires detail::in_place_constructible<T, Args&&...>
+    constexpr explicit Result(std::in_place_t, Args&&... args) noexcept(
+        std::is_nothrow_constructible_v<Result, InPlaceOk, Args&&...>)
+        : Result(in_place_ok, std::forward<Args>(args)...) {}
+
+#if defined(__cpp_lib_expected)
+    /**
+     * @brief `std::expected`'s spelling of `Result(in_place_err, args...)`: constructs the `Err`
+     * value in place (C++23).
+     *
+     * @param args the error's constructor arguments; one lvalue for a reference.
+     */
+    template <class... Args>
+        requires detail::in_place_constructible<E, Args&&...>
+    constexpr explicit Result(std::unexpect_t, Args&&... args) noexcept(
+        std::is_nothrow_constructible_v<Result, InPlaceErr, Args&&...>)
+        : Result(in_place_err, std::forward<Args>(args)...) {}
+
+    /**
+     * @brief Constructs an `Err` from a `std::unexpected` (C++23), like `Err(u.error())`, so
+     * `return std::unexpected(e);` works as it does for `std::expected`.
+     *
+     * The error may also be converted through an `error_from` specialization. Explicit when the
+     * error doesn't convert to `E` implicitly. Assigning a `std::unexpected` goes through this
+     * constructor, as assigning `Err(e)` does.
+     */
+    ///@{
+    template <class G>
+        requires(detail::keeps_lifetime<E, G> && detail::error_constructible<E, const G&>)
+    constexpr explicit(!detail::error_convertible<E, const G&>) Result(const std::unexpected<G>& u) noexcept(
+        detail::nothrow_error_constructible<E, const G&>())
+        : flag_(false) {
+        detail::construct_error<E>(std::addressof(err_), u.error());
+    }
+    template <class G>
+        requires detail::error_constructible<E, G&&>
+    constexpr explicit(!detail::error_convertible<E, G&&>) Result(std::unexpected<G>&& u) noexcept(
+        detail::nothrow_error_constructible<E, G&&>())
+        : flag_(false) {
+        detail::construct_error<E>(std::addressof(err_), std::move(u).error());
+    }
+    ///@}
+#endif
 
     /**
      * @brief Converts a `Result<U, G>`, copying its payload.
@@ -556,6 +611,42 @@ public:
         return *this;
     }
 
+    /**
+     * @brief Replaces the contents with an `Ok` value built in place from `args`, as
+     * `std::expected::emplace` does.
+     *
+     * Like `std::expected`'s, it exists only when building the value can't throw, so the
+     * `Result` is never left empty; otherwise assign `Ok(...)`.
+     *
+     * @code
+     * Result<std::string_view, int> r = Err(1);
+     * r.emplace("ready");                      // now Ok("ready")
+     * @endcode
+     *
+     * @param args the value's constructor arguments; one lvalue for a reference, which rebinds it.
+     * @return the new value.
+     */
+    template <class... Args>
+        requires(!std::is_void_v<T> && detail::in_place_constructible<T, Args&&...> &&
+                 (std::is_reference_v<T> || std::is_nothrow_constructible_v<S, Args&&...>))
+    constexpr std::add_lvalue_reference_t<T> emplace(Args&&... args) noexcept RESULT_LIFETIMEBOUND {
+        destroy();
+        detail::construct_payload<T>(std::addressof(val_), std::forward<Args>(args)...);
+        flag_.value = true;
+        return value_of(*this);
+    }
+
+    /** @brief Makes a `Result<void, E>` an `Ok`, as `std::expected<void, E>::emplace()` does. */
+    constexpr void emplace() noexcept
+        requires std::is_void_v<T>
+    {
+        destroy();
+        construct_void_ok();
+        if constexpr (!niche_) {
+            flag_.value = true;
+        }
+    }
+
     // --- querying the variant -------------------------------------------------------------------
 
     /**
@@ -713,6 +804,38 @@ public:
             return value_of(std::move(*this));
         }
         return static_cast<std::conditional_t<std::is_reference_v<T>, T, std::remove_cv_t<T>>>(std::forward<U>(fallback));
+    }
+    ///@}
+
+    /**
+     * @brief The `Err` error, or `fallback` for an `Ok`: `std::expected::error_or`, the mirror of
+     * `unwrap_or`.
+     *
+     * For a reference `E`, `fallback` must be an lvalue that `E` can refer to.
+     *
+     * @param fallback the error returned for an `Ok`.
+     * @return the error (copied from an lvalue, moved from an rvalue) or `fallback`.
+     */
+    ///@{
+    template <class G>
+        requires(detail::payload_constructible<E, G &&> && (std::is_reference_v<E> || std::is_copy_constructible_v<E>))
+    [[nodiscard]] constexpr std::conditional_t<std::is_reference_v<E>, E, std::remove_cv_t<E>> error_or(
+        G&& fallback) const& noexcept(detail::nothrow_from_payload<std::remove_cv_t<E>, const Result&, E>() &&
+                                      std::is_nothrow_constructible_v<std::remove_cv_t<E>, G&&>) {
+        if (!is_ok()) {
+            return error_of(*this);
+        }
+        return static_cast<std::conditional_t<std::is_reference_v<E>, E, std::remove_cv_t<E>>>(std::forward<G>(fallback));
+    }
+    template <class G>
+        requires detail::payload_constructible<E, G&&>
+    [[nodiscard]] constexpr std::conditional_t<std::is_reference_v<E>, E, std::remove_cv_t<E>> error_or(
+        G&& fallback) && noexcept(detail::nothrow_from_payload<std::remove_cv_t<E>, Result&&, E>() &&
+                                  std::is_nothrow_constructible_v<std::remove_cv_t<E>, G&&>) {
+        if (!is_ok()) {
+            return error_of(std::move(*this));
+        }
+        return static_cast<std::conditional_t<std::is_reference_v<E>, E, std::remove_cv_t<E>>>(std::forward<G>(fallback));
     }
     ///@}
 
@@ -2511,6 +2634,19 @@ template <class T, class E, class G>
     detail::nothrow_equal<E, G>()) {
     return r.is_err() && static_cast<bool>(r.as_ref().unwrap_err_unchecked() == tag.value);
 }
+
+#if defined(__cpp_lib_expected)
+/**
+ * @brief Whether `r` is an `Err` equal to `u.error()`, as `std::expected` compares with a
+ * `std::unexpected` (C++23).
+ */
+template <class T, class E, class G>
+    requires detail::weakly_equality_comparable<std::remove_reference_t<E>, G>
+[[nodiscard]] constexpr bool operator==(const Result<T, E>& r, const std::unexpected<G>& u) noexcept(
+    detail::nothrow_equal<E, G>()) {
+    return r.is_err() && static_cast<bool>(r.as_ref().unwrap_err_unchecked() == u.error());
+}
+#endif
 
 /**
  * @brief Orders two `Result`s like Rust: every `Ok` is less than every `Err`; two `Ok`s compare

@@ -18,6 +18,11 @@
 - `map` marks its error path `[[unlikely]]`. With Clang, an `and_then` chain ending in `map` was
   about 10% slower than the same chain on `std::expected`; it now costs the same. GCC is unchanged.
 
+- The rest of `std::expected`'s interface, so more code moves over unchanged: `Result` is built
+  from, assigned from and compared with a `std::unexpected` (C++23), and has the
+  `std::in_place` and `std::unexpect` (C++23) constructors, `error_or`, `emplace` and
+  `unexpected_type`. A bare value still doesn't convert to a `Result`: write `Ok(x)`.
+
 ### Fixed
 
 - Converting a `result::Error` into a `BasicError<Kind>` by moving was `noexcept`, but it

@@ -27,6 +27,12 @@ namespace result {
 #if defined(__cpp_lib_expected)
 namespace detail {
 
+/** @brief True for every `std::expected<T, E>`. */
+template <class T>
+inline constexpr bool is_expected_v = false;
+template <class T, class E>
+inline constexpr bool is_expected_v<std::expected<T, E>> = true;
+
 /** @brief Whether `from_expected` can't throw: building the `Result` from the `std::expected` `Exp`'s payload. */
 template <class Exp>
 [[nodiscard]] constexpr bool nothrow_from_expected() noexcept {
@@ -50,7 +56,7 @@ template <class Exp>
  * @return the equivalent `Result`.
  */
 template <class Exp>
-    requires requires { typename std::remove_cvref_t<Exp>::unexpected_type; }
+    requires detail::is_expected_v<std::remove_cvref_t<Exp>>
 [[nodiscard]] constexpr auto from_expected(Exp&& e) noexcept(detail::nothrow_from_expected<Exp>()) {
     using V = std::remove_cvref_t<Exp>;
     using R = Result<typename V::value_type, typename V::error_type>;
