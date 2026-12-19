@@ -8,8 +8,20 @@
   coroutine frames (up to 1 KiB, at most 4 of each size class) instead of allocating every call
   on the heap. Builds with AddressSanitizer allocate every frame, as before.
 
+- Members that only copy, move or compare payloads are `noexcept` exactly when those operations
+  are: the `Err` and converting constructors, `ok`, `err`, `unwrap_or`, `unwrap_or_default`,
+  `into_ok`, `into_err`, `and_`, `or_`, `xor_`, `zip`, `flatten`, `copied`, `cloned`, `clone`,
+  `into_iter`, `to_expected`, `insert`, `emplace`, `take`, `replace`, `Some`, the comparisons,
+  `from_expected`, `ok_or` and what `?` and `co_await` call. `from_errno` and `from_errno_void`
+  are `noexcept`. Members that can panic stay without `noexcept`, as a panic throws.
+
+- `map` marks its error path `[[unlikely]]`. With Clang, an `and_then` chain ending in `map` was
+  about 10% slower than the same chain on `std::expected`; it now costs the same. GCC is unchanged.
+
 ### Fixed
 
+- Converting a `result::Error` into a `BasicError<Kind>` by moving was `noexcept`, but it
+  allocates: running out of memory there ended the program instead of throwing `std::bad_alloc`.
 - `benches/runtime.cpp` called the `Result` steps through a function pointer and the
   `std::expected` step directly, so `Result` looked up to 25% slower than `std::expected`. Both
   are inlined now, and cost the same.

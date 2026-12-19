@@ -155,7 +155,7 @@ public:
                  detail::payload_constructible<T, detail::forward_like_t<const Option<U>&, U>> &&
                  !detail::constructible_from_wrapper<T, Option<U>>)
     constexpr explicit(!detail::payload_convertible<T, detail::forward_like_t<const Option<U>&, U>>)
-        Option(const Option<U>& other)
+        Option(const Option<U>& other) noexcept(detail::nothrow_from_payload<T, const Option<U>&, U>())
         : flag_(other.is_some()) {
         if (other.is_some()) {
             detail::construct_payload<T>(std::addressof(val_), Option<U>::value_of(other));
@@ -170,7 +170,7 @@ public:
                  detail::payload_constructible<T, detail::forward_like_t<Option<U>&&, U>> &&
                  !detail::constructible_from_wrapper<T, Option<U>>)
     constexpr explicit(!detail::payload_convertible<T, detail::forward_like_t<Option<U>&&, U>>)
-        Option(Option<U>&& other)
+        Option(Option<U>&& other) noexcept(detail::nothrow_from_payload<T, Option<U>&&, U>())
         : flag_(other.is_some()) {
         if (other.is_some()) {
             detail::construct_payload<T>(std::addressof(val_), Option<U>::value_of(std::move(other)));
@@ -183,7 +183,9 @@ public:
     template <class U>
         requires(!std::is_reference_v<T> && std::is_constructible_v<T, const U&> &&
                  !detail::constructible_from_wrapper<T, std::optional<U>>)
-    constexpr explicit(!std::is_convertible_v<const U&, T>) Option(const std::optional<U>& other) : flag_(other.has_value()) {
+    constexpr explicit(!std::is_convertible_v<const U&, T>) Option(const std::optional<U>& other) noexcept(
+        std::is_nothrow_constructible_v<T, const U&>)
+        : flag_(other.has_value()) {
         if (other.has_value()) {
             std::construct_at(std::addressof(val_), *other);
         } else {
@@ -195,7 +197,9 @@ public:
     template <class U>
         requires(!std::is_reference_v<T> && std::is_constructible_v<T, U &&> &&
                  !detail::constructible_from_wrapper<T, std::optional<U>>)
-    constexpr explicit(!std::is_convertible_v<U&&, T>) Option(std::optional<U>&& other) : flag_(other.has_value()) {
+    constexpr explicit(!std::is_convertible_v<U&&, T>) Option(std::optional<U>&& other) noexcept(
+        std::is_nothrow_constructible_v<T, U&&>)
+        : flag_(other.has_value()) {
         if (other.has_value()) {
             std::construct_at(std::addressof(val_), *std::move(other));
         } else {
@@ -237,7 +241,8 @@ public:
     = default;
 
     /** @brief Copies `other` over this. */
-    constexpr Option& operator=(const Option& other)
+    constexpr Option& operator=(const Option& other) noexcept(std::is_nothrow_copy_constructible_v<S> &&
+                                                              std::is_nothrow_copy_assignable_v<S>)
         requires detail::copy_assignable_pair<S, detail::Empty>
     {
         assign_from(other);
@@ -270,7 +275,9 @@ public:
     template <class U = std::remove_cv_t<T>>
         requires(!std::is_same_v<std::remove_cvref_t<U>, Option> &&
                  !std::is_same_v<std::remove_cvref_t<U>, std::nullopt_t> && detail::payload_constructible<T, U &&>)
-    constexpr Option& operator=(U&& value) {
+    constexpr Option& operator=(U&& value) noexcept(
+        std::is_nothrow_constructible_v<T, U&&> &&
+        (std::is_reference_v<T> || !std::is_assignable_v<T&, U&&> || std::is_nothrow_assignable_v<T&, U&&>)) {
         if constexpr (!std::is_reference_v<T> && std::is_assignable_v<T&, U&&>) {
             if (is_some()) {
                 val_ = std::forward<U>(value);
@@ -303,7 +310,7 @@ public:
     friend constexpr void swap(Option& a, Option& b) noexcept(noexcept(a.swap(b))) { a.swap(b); }
 
     /** @brief A copy, to start a chain of moving methods from an lvalue: `opt.clone().map(f)`. */
-    [[nodiscard]] constexpr Option clone() const&
+    [[nodiscard]] constexpr Option clone() const& noexcept(std::is_nothrow_copy_constructible_v<Option>)
         requires std::is_copy_constructible_v<S>
     {
         return *this;
@@ -553,12 +560,14 @@ public:
     ///@{
     template <class U>
         requires detail::payload_constructible<T, U&&> && (std::is_reference_v<T> || std::is_copy_constructible_v<T>)
-    [[nodiscard]] constexpr Out unwrap_or(U&& fallback) const& {
+    [[nodiscard]] constexpr Out unwrap_or(U&& fallback) const& noexcept(
+        detail::nothrow_from_payload<Out, const Option&, T>() && std::is_nothrow_constructible_v<Out, U&&>) {
         return is_some() ? Out(value_of(*this)) : static_cast<Out>(std::forward<U>(fallback));
     }
     template <class U>
         requires detail::payload_constructible<T, U&&>
-    [[nodiscard]] constexpr Out unwrap_or(U&& fallback) && {
+    [[nodiscard]] constexpr Out unwrap_or(U&& fallback) && noexcept(detail::nothrow_from_payload<Out, Option&&, T>() &&
+                                                                     std::is_nothrow_constructible_v<Out, U&&>) {
         if (is_some()) {
             return value_of(std::move(*this));
         }
@@ -569,11 +578,14 @@ public:
     /** @brief `std::optional`'s spelling of `unwrap_or()`. */
     ///@{
     template <class U>
-    [[nodiscard]] constexpr auto value_or(U&& fallback) const& -> decltype(this->unwrap_or(std::forward<U>(fallback))) {
+    [[nodiscard]] constexpr auto value_or(U&& fallback) const& noexcept(noexcept(this->unwrap_or(std::forward<U>(fallback))))
+        -> decltype(this->unwrap_or(std::forward<U>(fallback))) {
         return unwrap_or(std::forward<U>(fallback));
     }
     template <class U>
-    [[nodiscard]] constexpr auto value_or(U&& fallback) && -> decltype(std::move(*this).unwrap_or(std::forward<U>(fallback))) {
+    [[nodiscard]] constexpr auto value_or(U&& fallback) && noexcept(
+        noexcept(std::move(*this).unwrap_or(std::forward<U>(fallback))))
+        -> decltype(std::move(*this).unwrap_or(std::forward<U>(fallback))) {
         return std::move(*this).unwrap_or(std::forward<U>(fallback));
     }
     ///@}
@@ -605,12 +617,16 @@ public:
 
     /** @brief The value, or `T{}` for `None`. */
     ///@{
-    [[nodiscard]] constexpr std::remove_cv_t<T> unwrap_or_default() const&
+    [[nodiscard]] constexpr std::remove_cv_t<T> unwrap_or_default() const& noexcept(
+        detail::nothrow_from_payload<std::remove_cv_t<T>, const Option&, T>() &&
+        std::is_nothrow_default_constructible_v<std::remove_cv_t<T>>)
         requires(!std::is_reference_v<T> && std::default_initializable<T> && std::is_copy_constructible_v<T>)
     {
         return is_some() ? std::remove_cv_t<T>(value_of(*this)) : std::remove_cv_t<T>{};
     }
-    [[nodiscard]] constexpr std::remove_cv_t<T> unwrap_or_default() &&
+    [[nodiscard]] constexpr std::remove_cv_t<T> unwrap_or_default() && noexcept(
+        detail::nothrow_from_payload<std::remove_cv_t<T>, Option&&, T>() &&
+        std::is_nothrow_default_constructible_v<std::remove_cv_t<T>>)
         requires(!std::is_reference_v<T> && std::default_initializable<T>)
     {
         return is_some() ? std::remove_cv_t<T>(value_of(std::move(*this))) : std::remove_cv_t<T>{};
@@ -768,12 +784,16 @@ public:
      */
     ///@{
     template <class G>
-    [[nodiscard]] constexpr Result<T, std::unwrap_ref_decay_t<G>> ok_or(G&& error) const& {
+    [[nodiscard]] constexpr Result<T, std::unwrap_ref_decay_t<G>> ok_or(G&& error) const& noexcept(
+        detail::nothrow_from_payload<T, const Option&, T>() && std::is_nothrow_constructible_v<std::unwrap_ref_decay_t<G>, G&&> &&
+        detail::nothrow_error_constructible<std::unwrap_ref_decay_t<G>, std::unwrap_ref_decay_t<G>&&>()) {
         using R = Result<T, std::unwrap_ref_decay_t<G>>;
         return is_some() ? R(in_place_ok, value_of(*this)) : R(Err(std::forward<G>(error)));
     }
     template <class G>
-    [[nodiscard]] constexpr Result<T, std::unwrap_ref_decay_t<G>> ok_or(G&& error) && {
+    [[nodiscard]] constexpr Result<T, std::unwrap_ref_decay_t<G>> ok_or(G&& error) && noexcept(
+        detail::nothrow_from_payload<T, Option&&, T>() && std::is_nothrow_constructible_v<std::unwrap_ref_decay_t<G>, G&&> &&
+        detail::nothrow_error_constructible<std::unwrap_ref_decay_t<G>, std::unwrap_ref_decay_t<G>&&>()) {
         using R = Result<T, std::unwrap_ref_decay_t<G>>;
         return is_some() ? R(in_place_ok, value_of(std::move(*this))) : R(Err(std::forward<G>(error)));
     }
@@ -807,7 +827,7 @@ public:
      * @return `other` or `None`.
      */
     template <class U>
-    [[nodiscard]] constexpr Option<U> and_(Option<U> other) const {
+    [[nodiscard]] constexpr Option<U> and_(Option<U> other) const noexcept(std::is_nothrow_move_constructible_v<Option<U>>) {
         return is_some() ? std::move(other) : Option<U>();
     }
 
@@ -872,12 +892,14 @@ public:
      * @param other the result for `None`; evaluated even for a `Some`.
      */
     ///@{
-    [[nodiscard]] constexpr Option or_(Option other) const&
+    [[nodiscard]] constexpr Option or_(Option other) const& noexcept(std::is_nothrow_copy_constructible_v<Option>)
         requires std::is_copy_constructible_v<S>
     {
         return is_some() ? *this : other;
     }
-    [[nodiscard]] constexpr Option or_(Option other) && { return is_some() ? std::move(*this) : std::move(other); }
+    [[nodiscard]] constexpr Option or_(Option other) && noexcept(std::is_nothrow_move_constructible_v<Option>) {
+        return is_some() ? std::move(*this) : std::move(other);
+    }
     ///@}
 
     /**
@@ -909,7 +931,8 @@ public:
      * `xor()`, named `xor_` because `xor` is a C++ keyword.
      */
     ///@{
-    [[nodiscard]] constexpr Option xor_(Option other) const&
+    [[nodiscard]] constexpr Option xor_(Option other) const& noexcept(std::is_nothrow_copy_constructible_v<Option> &&
+                                                                       std::is_nothrow_move_constructible_v<Option>)
         requires std::is_copy_constructible_v<S>
     {
         if (is_some() && !other.is_some()) {
@@ -917,7 +940,7 @@ public:
         }
         return !is_some() && other.is_some() ? std::move(other) : Option();
     }
-    [[nodiscard]] constexpr Option xor_(Option other) && {
+    [[nodiscard]] constexpr Option xor_(Option other) && noexcept(std::is_nothrow_move_constructible_v<Option>) {
         if (is_some() && !other.is_some()) {
             return std::move(*this);
         }
@@ -933,7 +956,9 @@ public:
      */
     ///@{
     template <class U>
-    [[nodiscard]] constexpr Option<std::pair<Out, U>> zip(Option<U> other) const& {
+    [[nodiscard]] constexpr Option<std::pair<Out, U>> zip(Option<U> other) const& noexcept(
+        std::is_nothrow_constructible_v<std::pair<Out, U>, detail::forward_like_t<const Option&, T>,
+                                        detail::forward_like_t<Option<U>&&, U>>) {
         using P = std::pair<Out, U>;
         if (is_some() && other.is_some()) {
             return Option<P>(std::in_place, value_of(*this), Option<U>::value_of(std::move(other)));
@@ -941,7 +966,9 @@ public:
         return Option<P>();
     }
     template <class U>
-    [[nodiscard]] constexpr Option<std::pair<Out, U>> zip(Option<U> other) && {
+    [[nodiscard]] constexpr Option<std::pair<Out, U>> zip(Option<U> other) && noexcept(
+        std::is_nothrow_constructible_v<std::pair<Out, U>, detail::forward_like_t<Option&&, T>,
+                                        detail::forward_like_t<Option<U>&&, U>>) {
         using P = std::pair<Out, U>;
         if (is_some() && other.is_some()) {
             return Option<P>(std::in_place, value_of(std::move(*this)), Option<U>::value_of(std::move(other)));
@@ -1004,14 +1031,16 @@ public:
     ///@}
 
     /** @brief Copies the referenced value of an `Option<X&>`, for trivially copyable `X`: Rust's `copied()`. */
-    [[nodiscard]] constexpr Option<std::remove_cv_t<V>> copied() const
+    [[nodiscard]] constexpr Option<std::remove_cv_t<V>> copied() const noexcept(
+        detail::nothrow_from_payload<std::remove_cv_t<V>, const Option&, T>())
         requires std::is_reference_v<T> && std::is_trivially_copyable_v<V>
     {
         return is_some() ? Option<std::remove_cv_t<V>>(std::in_place, value_of(*this)) : Option<std::remove_cv_t<V>>();
     }
 
     /** @brief Copies the referenced value of an `Option<X&>`: Rust's `cloned()`. */
-    [[nodiscard]] constexpr Option<std::remove_cv_t<V>> cloned() const
+    [[nodiscard]] constexpr Option<std::remove_cv_t<V>> cloned() const noexcept(
+        detail::nothrow_from_payload<std::remove_cv_t<V>, const Option&, T>())
         requires std::is_reference_v<T> && std::is_copy_constructible_v<V>
     {
         return is_some() ? Option<std::remove_cv_t<V>>(std::in_place, value_of(*this)) : Option<std::remove_cv_t<V>>();
@@ -1037,12 +1066,12 @@ public:
 
     /** @brief Removes one level of nesting, `Option<Option<X>>` to `Option<X>`: Rust's `flatten()`. */
     ///@{
-    [[nodiscard]] constexpr T flatten() const&
+    [[nodiscard]] constexpr T flatten() const& noexcept(detail::nothrow_from_payload<T, const Option&, T>())
         requires(!std::is_reference_v<T> && detail::option_type<T>)
     {
         return is_some() ? T(value_of(*this)) : T();
     }
-    [[nodiscard]] constexpr T flatten() &&
+    [[nodiscard]] constexpr T flatten() && noexcept(detail::nothrow_from_payload<T, Option&&, T>())
         requires(!std::is_reference_v<T> && detail::option_type<T>)
     {
         return is_some() ? T(value_of(std::move(*this))) : T();
@@ -1057,7 +1086,7 @@ public:
      */
     template <class U>
         requires detail::payload_constructible<T, U&&>
-    constexpr V& insert(U&& value) RESULT_LIFETIMEBOUND {
+    constexpr V& insert(U&& value) noexcept(std::is_nothrow_constructible_v<T, U&&>) RESULT_LIFETIMEBOUND {
         reset();
         detail::construct_payload<T>(std::addressof(val_), std::forward<U>(value));
         set_some();
@@ -1067,7 +1096,7 @@ public:
     /** @brief The value, after storing `value` if this was `None`: Rust's `get_or_insert()`. */
     template <class U>
         requires detail::payload_constructible<T, U&&>
-    constexpr V& get_or_insert(U&& value) RESULT_LIFETIMEBOUND {
+    constexpr V& get_or_insert(U&& value) noexcept(std::is_nothrow_constructible_v<T, U&&>) RESULT_LIFETIMEBOUND {
         if (!is_some()) {
             return insert(std::forward<U>(value));
         }
@@ -1075,7 +1104,7 @@ public:
     }
 
     /** @brief The value, after storing `T{}` if this was `None`: Rust's `get_or_insert_default()`. */
-    constexpr V& get_or_insert_default() RESULT_LIFETIMEBOUND
+    constexpr V& get_or_insert_default() noexcept(std::is_nothrow_default_constructible_v<T>) RESULT_LIFETIMEBOUND
         requires(!std::is_reference_v<T> && std::default_initializable<T>)
     {
         if (!is_some()) {
@@ -1100,7 +1129,7 @@ public:
      *
      * @return what this was.
      */
-    constexpr Option take() {
+    constexpr Option take() noexcept(std::is_nothrow_move_constructible_v<Option>) {
         Option out(std::move(*this));
         reset();
         return out;
@@ -1128,7 +1157,8 @@ public:
      */
     template <class U>
         requires detail::payload_constructible<T, U&&>
-    constexpr Option replace(U&& value) {
+    constexpr Option replace(U&& value) noexcept(std::is_nothrow_move_constructible_v<Option> &&
+                                                 std::is_nothrow_constructible_v<T, U&&>) {
         Option old = take();
         insert(std::forward<U>(value));
         return old;
@@ -1153,7 +1183,7 @@ public:
      */
     template <class... Args>
         requires detail::in_place_constructible<T, Args&&...>
-    constexpr V& emplace(Args&&... args) RESULT_LIFETIMEBOUND {
+    constexpr V& emplace(Args&&... args) noexcept(std::is_nothrow_constructible_v<T, Args&&...>) RESULT_LIFETIMEBOUND {
         reset();
         detail::construct_payload<T>(std::addressof(val_), std::forward<Args>(args)...);
         set_some();
@@ -1178,8 +1208,12 @@ public:
 
     /** @brief A view that owns the value: Rust's `into_iter()` (refers to it for a reference `T`). */
     ///@{
-    [[nodiscard]] constexpr auto into_iter() const& { return into_iter_impl(*this); }
-    [[nodiscard]] constexpr auto into_iter() && { return into_iter_impl(std::move(*this)); }
+    [[nodiscard]] constexpr auto into_iter() const& noexcept(detail::nothrow_from_payload<T, const Option&, T>()) {
+        return into_iter_impl(*this);
+    }
+    [[nodiscard]] constexpr auto into_iter() && noexcept(detail::nothrow_from_payload<T, Option&&, T>()) {
+        return into_iter_impl(std::move(*this));
+    }
     ///@}
 
     /** @brief `Option` is a range of zero or one value: `for (auto& v : opt)`. */
@@ -1201,12 +1235,14 @@ public:
     ///@{
     template <class U>
         requires std::is_constructible_v<U, detail::forward_like_t<const Option&, T>>
-    constexpr operator std::optional<U>() const& { // NOLINT(google-explicit-constructor)
+    constexpr operator std::optional<U>() const& noexcept( // NOLINT(google-explicit-constructor)
+        std::is_nothrow_constructible_v<U, detail::forward_like_t<const Option&, T>>) {
         return is_some() ? std::optional<U>(std::in_place, value_of(*this)) : std::optional<U>();
     }
     template <class U>
         requires std::is_constructible_v<U, detail::forward_like_t<Option&&, T>>
-    constexpr operator std::optional<U>() && { // NOLINT(google-explicit-constructor)
+    constexpr operator std::optional<U>() && noexcept( // NOLINT(google-explicit-constructor)
+        std::is_nothrow_constructible_v<U, detail::forward_like_t<Option&&, T>>) {
         return is_some() ? std::optional<U>(std::in_place, value_of(std::move(*this))) : std::optional<U>();
     }
     ///@}
@@ -1347,7 +1383,8 @@ private:
  * @return `Option<X>` holding it.
  */
 template <class X>
-[[nodiscard]] constexpr Option<std::unwrap_ref_decay_t<X>> Some(X&& value) {
+[[nodiscard]] constexpr Option<std::unwrap_ref_decay_t<X>> Some(X&& value) noexcept(
+    std::is_nothrow_constructible_v<std::unwrap_ref_decay_t<X>, X&&>) {
     using T = std::unwrap_ref_decay_t<X>;
     if constexpr (std::is_reference_v<T>) {
         return Option<T>(std::in_place, static_cast<T>(value));
@@ -1361,7 +1398,7 @@ template <class X>
 /** @brief Whether two `Option`s are both `None`, or both `Some` with equal values. */
 template <class T, class U>
     requires detail::weakly_equality_comparable<std::remove_reference_t<T>, std::remove_reference_t<U>>
-[[nodiscard]] constexpr bool operator==(const Option<T>& a, const Option<U>& b) {
+[[nodiscard]] constexpr bool operator==(const Option<T>& a, const Option<U>& b) noexcept(detail::nothrow_equal<T, U>()) {
     if (a.is_some() != b.is_some()) {
         return false;
     }
@@ -1379,14 +1416,15 @@ template <class T, class U>
     requires(!detail::option_type<U> && !detail::is_optional_v<std::remove_cvref_t<U>> &&
              !std::is_same_v<std::remove_cvref_t<U>, std::nullopt_t> &&
              detail::weakly_equality_comparable<std::remove_reference_t<T>, U>)
-[[nodiscard]] constexpr bool operator==(const Option<T>& a, const U& value) {
+[[nodiscard]] constexpr bool operator==(const Option<T>& a, const U& value) noexcept(detail::nothrow_equal<T, U>()) {
     return a.is_some() && static_cast<bool>(*a.as_ref() == value);
 }
 
 /** @brief Whether an `Option` and a `std::optional` hold the same thing. */
 template <class T, class U>
     requires detail::weakly_equality_comparable<std::remove_reference_t<T>, U>
-[[nodiscard]] constexpr bool operator==(const Option<T>& a, const std::optional<U>& b) {
+[[nodiscard]] constexpr bool operator==(const Option<T>& a, const std::optional<U>& b) noexcept(
+    detail::nothrow_equal<T, U>()) {
     if (a.is_some() != b.has_value()) {
         return false;
     }
@@ -1397,7 +1435,7 @@ template <class T, class U>
 template <class T, class U>
     requires std::three_way_comparable_with<std::remove_reference_t<T>, std::remove_reference_t<U>>
 [[nodiscard]] constexpr std::compare_three_way_result_t<std::remove_reference_t<T>, std::remove_reference_t<U>>
-operator<=>(const Option<T>& a, const Option<U>& b) {
+operator<=>(const Option<T>& a, const Option<U>& b) noexcept(detail::nothrow_three_way<T, U>()) {
     if (a.is_some() && b.is_some()) {
         return *a.as_ref() <=> *b.as_ref();
     }
@@ -1499,7 +1537,8 @@ struct try_traits<Option<T>> {
 
     /** @brief The value: moved out of an rvalue, a reference for a reference `T`. */
     template <class X>
-    static constexpr decltype(auto) continue_value(X&& o) {
+    static constexpr decltype(auto) continue_value(X&& o) noexcept(
+        detail::nothrow_from_payload<decltype(std::declval<X&&>().unwrap_unchecked()), X&&, T>()) {
         return std::forward<X>(o).unwrap_unchecked();
     }
 

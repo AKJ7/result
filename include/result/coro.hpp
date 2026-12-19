@@ -283,14 +283,14 @@ public:
     /** @brief `co_return x;` for anything that converts to `Ret`. */
     template <class U>
         requires std::is_constructible_v<Ret, U&&>
-    void return_value(U&& value) {
+    void return_value(U&& value) noexcept(std::is_nothrow_constructible_v<Ret, U&&>) {
         out_->emplace(std::forward<U>(value));
     }
 
     /** @brief `co_return x;` with a bare value of a `Result`'s type `T`. */
     template <class U, class T = typename bare_value<Ret>::type>
         requires(!std::is_constructible_v<Ret, U &&> && !std::is_void_v<T> && payload_constructible<T, U &&>)
-    void return_value(U&& value) {
+    void return_value(U&& value) noexcept(std::is_nothrow_constructible_v<Ret, const InPlaceOk&, U&&>) {
         out_->emplace(in_place_ok, std::forward<U>(value));
     }
 
@@ -322,7 +322,7 @@ public:
 
     /** @brief Stores the residual (`Err(e)`, `std::nullopt`) that a `co_await` returned early with. */
     template <class Residual>
-    void set_residual(Residual&& residual) {
+    void set_residual(Residual&& residual) noexcept(std::is_nothrow_constructible_v<Ret, Residual&&>) {
         out_->emplace(std::forward<Residual>(residual));
     }
 
@@ -355,18 +355,21 @@ public:
     explicit TryAwaiter(R&& r) noexcept : operand_(std::forward<R>(r)) {}
 
     /** @brief A value resumes at once. */
-    [[nodiscard]] bool await_ready() const { return !try_is_break(operand_); }
+    [[nodiscard]] bool await_ready() const noexcept(noexcept(try_is_break(operand_))) { return !try_is_break(operand_); }
 
     /** @brief The residual is stored in the promise, and the coroutine is destroyed. */
     template <class P>
-    void await_suspend(std::coroutine_handle<P> handle) {
+    void await_suspend(std::coroutine_handle<P> handle) noexcept(
+        noexcept(handle.promise().set_residual(try_residual(std::forward<R>(operand_))))) {
         static_assert(is_try_promise_v<P>, "co_await on a Result needs a coroutine that returns a Result or an Option");
         handle.promise().set_residual(try_residual(std::forward<R>(operand_)));
         handle.destroy();
     }
 
     /** @brief The value, moved out of an rvalue operand. */
-    decltype(auto) await_resume() { return try_continue(std::forward<R>(operand_)); }
+    decltype(auto) await_resume() noexcept(noexcept(try_continue(std::forward<R>(operand_)))) {
+        return try_continue(std::forward<R>(operand_));
+    }
 
 private:
     R&& operand_;

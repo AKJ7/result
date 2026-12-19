@@ -55,13 +55,15 @@ struct try_traits<Result<T, E>> {
 
     /** @brief The value: moved out of an rvalue, a reference for a reference `T`. */
     template <class R>
-    static constexpr decltype(auto) continue_value(R&& r) {
+    static constexpr decltype(auto) continue_value(R&& r) noexcept(
+        detail::nothrow_from_payload<detail::extract_t<R&&, T>, R&&, T>()) {
         return std::forward<R>(r).unwrap_unchecked();
     }
 
     /** @brief `Err(error)`, with the error moved out of an rvalue. */
     template <class R>
-    static constexpr auto residual(R&& r) {
+    static constexpr auto residual(R&& r) noexcept(detail::nothrow_from_payload<detail::extract_t<R&&, E>, R&&, E>() &&
+                                                   noexcept(Err(std::declval<detail::extract_t<R&&, E>>()))) {
         return Err(std::forward<R>(r).unwrap_err_unchecked());
     }
 };
@@ -78,7 +80,7 @@ struct try_traits<std::expected<T, E>> {
 
     /** @brief The value, moved out (copied from a `const` operand). */
     template <class X>
-    static constexpr auto continue_value(X&& e) {
+    static constexpr auto continue_value(X&& e) noexcept(std::is_void_v<T> || nothrow_value<X>()) {
         if constexpr (std::is_void_v<T>) {
             return;
         } else {
@@ -88,8 +90,19 @@ struct try_traits<std::expected<T, E>> {
 
     /** @brief `Err(error)`, with the error moved out (copied from a `const` operand). */
     template <class X>
-    static constexpr auto residual(X&& e) {
+    static constexpr auto residual(X&& e) noexcept(noexcept(Err(std::declval<X&&>().error()))) {
         return Err(std::forward<X>(e).error());
+    }
+
+private:
+    /** @brief Whether copying or moving the value out of an operand `X` can't throw. */
+    template <class X>
+    static constexpr bool nothrow_value() noexcept {
+        if constexpr (std::is_void_v<T>) {
+            return true;
+        } else {
+            return std::is_nothrow_constructible_v<T, decltype(*std::declval<X&&>())>;
+        }
     }
 };
 #endif
@@ -105,7 +118,7 @@ struct try_traits<std::optional<T>> {
 
     /** @brief The value, moved out (copied from a `const` operand). */
     template <class X>
-    static constexpr T continue_value(X&& o) {
+    static constexpr T continue_value(X&& o) noexcept(std::is_nothrow_constructible_v<T, decltype(*std::declval<X&&>())>) {
         return T(*std::forward<X>(o));
     }
 
@@ -128,19 +141,21 @@ concept tryable = requires(const std::remove_cvref_t<R>& c, std::remove_referenc
 
 /** @brief Whether `?` on `r` returns early. */
 template <class R>
-[[nodiscard]] constexpr bool try_is_break(const R& r) {
+[[nodiscard]] constexpr bool try_is_break(const R& r) noexcept(noexcept(try_traits<std::remove_cvref_t<R>>::is_break(r))) {
     return static_cast<bool>(try_traits<std::remove_cvref_t<R>>::is_break(r));
 }
 
 /** @brief The value `?` on `r` evaluates to. */
 template <class R>
-constexpr decltype(auto) try_continue(R&& r) {
+constexpr decltype(auto) try_continue(R&& r) noexcept(
+    noexcept(try_traits<std::remove_cvref_t<R>>::continue_value(std::forward<R>(r)))) {
     return try_traits<std::remove_cvref_t<R>>::continue_value(std::forward<R>(r));
 }
 
 /** @brief What `?` on `r` returns from the enclosing function. */
 template <class R>
-[[nodiscard]] constexpr auto try_residual(R&& r) {
+[[nodiscard]] constexpr auto try_residual(R&& r) noexcept(
+    noexcept(try_traits<std::remove_cvref_t<R>>::residual(std::forward<R>(r)))) {
     return try_traits<std::remove_cvref_t<R>>::residual(std::forward<R>(r));
 }
 
