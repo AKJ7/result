@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `co_await` in `Result` and `Option` coroutines is about a third faster: each thread recycles
+  coroutine frames (up to 1 KiB, at most 4 of each size class) instead of allocating every call
+  on the heap. Builds with AddressSanitizer allocate every frame, as before.
+
+### Fixed
+
+- `benches/runtime.cpp` called the `Result` steps through a function pointer and the
+  `std::expected` step directly, so `Result` looked up to 25% slower than `std::expected`. Both
+  are inlined now, and cost the same.
+- `benches/features.cpp` and `benches/codegen.cpp` compared against hand-written code that GCC
+  compiles badly for reasons unrelated to the library (a `const std::optional` local, a
+  mispredicted branch), so `Option` and `RESULT_TRY_ASSIGN` looked up to twice as fast as the
+  code they replace. The hand-written versions are fixed, a C++23 `std::optional` method chain
+  is added, and the README's benchmark numbers are measured again.
+
 ## 1.1.0 - 2026-12-19
 
 ### Added

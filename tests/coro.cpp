@@ -2,8 +2,11 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <numeric>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <result/coro.hpp>
@@ -139,3 +142,71 @@ TEST(Coro, ManyCalls) {
     }
     EXPECT_EQ(oks, 1000);
 }
+
+// --- frame recycling ----------------------------------------------------------------------------
+
+namespace {
+
+/** @brief A coroutine whose frame is too big to be cached. */
+R big_frame(int n) {
+    std::array<int, 512> numbers{};
+    std::iota(numbers.begin(), numbers.end(), co_await parse(std::to_string(n)));
+    co_return numbers.back();
+}
+
+/** @brief `depth` coroutines alive at once, more than a size class caches. */
+R deep(int depth) {
+    if (depth == 0) {
+        co_return 0;
+    }
+    int below = co_await deep(depth - 1);
+    co_return below + 1;
+}
+
+} // namespace
+
+TEST(Coro, RecyclesFramesOfEverySize) {
+    for (int i = 0; i < 100; ++i) {
+        EXPECT_EQ(big_frame(i), Ok(i + 511));
+        EXPECT_EQ(deep(i % 20), Ok(i % 20));
+        EXPECT_EQ(sum("1", std::to_string(i)), Ok(1 + i));
+        EXPECT_EQ(nested("x"), Err(std::string("not a number: x")));
+        EXPECT_THROW((void)throws(), std::runtime_error);
+    }
+}
+
+TEST(Coro, RecyclesFramesPerThread) {
+    std::vector<std::thread> threads;
+    std::vector<int> oks(4, 0);
+    for (std::size_t t = 0; t < oks.size(); ++t) {
+        threads.emplace_back([&oks, t] {
+            for (int i = 0; i < 1000; ++i) {
+                // Not sum(): it records its steps in a global.
+                oks[t] += deep(i % 8).is_ok() && only_checks(i - 500).is_ok() == (i > 500) && big_frame(i).is_ok() ? 1 : 0;
+            }
+        });
+    }
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+    EXPECT_EQ(oks, std::vector<int>(4, 1000));
+}
+
+#if !RESULT_DETAIL_ASAN
+TEST(Coro, FramePoolReusesFreedFrames) {
+    result::detail::FramePool pool;
+    void* a = pool.allocate(100);
+    void* b = pool.allocate(100);
+    pool.deallocate(a, 100);
+    pool.deallocate(b, 100); // GCC keeps the last freed frame aside: `a` is reusable, maybe `b` too
+    void* c = pool.allocate(120); // the same size class
+    EXPECT_TRUE(c == a || c == b);
+    void* big = pool.allocate(4096); // not cached, but freed normally
+    pool.deallocate(big, 4096);
+    pool.deallocate(c, 120);
+    pool.close();
+    void* d = pool.allocate(100); // closed: frames are allocated and freed, never cached
+    pool.deallocate(d, 100);
+    pool.close();
+}
+#endif

@@ -142,26 +142,28 @@ Each is one small program; run it with `cx run --example <name>`.
 
 ## Benchmarks
 
-`cx bench --profile release` (and `--profile release-cxx23` for the `std::expected` rows) runs
-three Google Benchmark programs in `benches/`. The numbers below are nanoseconds, **GCC 15.2 /
-Clang 21.1**, on an Intel Core Ultra 5 226V under Linux, measured on 2026-12-19. The arguments
-are the share of inputs that fail. Lower is better; differences under about 5% are noise.
+`cx bench --profile release` (and `--profile release-cxx23` for the C++23 rows) runs three Google
+Benchmark programs in `benches/`. The numbers below are nanoseconds, **GCC 15.2 / Clang 21.1**,
+on an Intel Core Ultra 5 226V under Linux, measured on 2026-12-19 with each benchmark pinned to
+one core (`taskset -c 2`), median of 9 runs. The arguments are the share of inputs that fail.
+Lower is better; differences under about 5% are noise.
 
 **Error handling styles** (`benches/runtime.cpp`): parse two numbers and add them, per call.
 
 | Style | 0% fail | 1% fail | 50% fail |
 | --- | --- | --- | --- |
-| Error codes (`bool` + out parameter) | 9.0 / 7.5 | 9.4 / 7.4 | 5.4 / 4.4 |
-| `Result`, `RESULT_TRY_ASSIGN` | 11.2 / 8.9 | 11.2 / 8.8 | 6.5 / 5.5 |
-| `Result`, `and_then` | 12.0 / 10.0 | 12.0 / 9.5 | 6.9 / 5.8 |
-| `Result`, `co_await` | 26.2 / 18.2 | 26.8 / 18.9 | 26.2 / 15.6 |
-| `std::expected`, `and_then` (C++23) | 8.9 / 8.5 | 9.6 / 8.1 | 5.5 / 4.9 |
-| Exceptions | 7.0 / 8.2 | 18.8 / 18.4 | 757.6 / 594.6 |
+| Error codes (`bool` + out parameter) | 5.4 / 4.7 | 5.6 / 4.6 | 3.2 / 2.8 |
+| `Result`, `RESULT_TRY_ASSIGN` | 5.5 / 4.5 | 5.7 / 4.5 | 3.2 / 2.7 |
+| `Result`, `and_then` | 5.5 / 5.4 | 5.8 / 5.3 | 3.3 / 3.2 |
+| `Result`, `co_await` | 10.7 / 8.6 | 11.0 / 8.7 | 9.5 / 8.5 |
+| `std::expected`, `and_then` (C++23) | 5.4 / 5.1 | 5.6 / 5.0 | 3.3 / 3.0 |
+| Exceptions | 4.6 / 5.1 | 11.8 / 11.3 | 454.6 / 372.6 |
 
-- `?` and `and_then` cost about 20% more than error codes here, with both compilers; v1.0.0
-  measures the same. With GCC, `std::expected` is faster than `Result` in this loop.
-- `co_await` costs 2 to 4 times `RESULT_TRY_ASSIGN` (each call is a coroutine, whose frame is
-  allocated unless the compiler elides it): use it for convenience, not in hot loops.
+- `?` and `and_then` cost the same as error codes and as `std::expected`, with both compilers:
+  the generated code is the same.
+- `co_await` costs about twice as much as `RESULT_TRY_ASSIGN`: each call is a coroutine, with a
+  frame. Frames are recycled per thread, so a call doesn't reach the heap, but the coroutine
+  machinery remains: use it for convenience, not in hot loops.
 - Exceptions are cheapest when nothing fails, and about 100 times slower than error codes or `?`
   when half the inputs fail.
 
@@ -169,34 +171,41 @@ are the share of inputs that fail. Lower is better; differences under about 5% a
 
 | Benchmark | 0% fail | 1% fail | 50% fail |
 | --- | --- | --- | --- |
-| `Option`: `filter`, `map`, `unwrap_or` | 4.7 / 5.0 | 4.8 / 4.9 | 3.6 / 3.6 |
-| `std::optional`, the same by hand | 9.0 / 4.5 | 8.9 / 4.6 | 4.9 / 3.1 |
-| `RESULT_TRY_ASSIGN` on `std::expected` (C++23) | 9.2 / 8.2 | 9.4 / 7.9 | 5.4 / 4.6 |
-| `std::expected`, early returns by hand | 9.0 / 7.8 | 9.4 / 7.6 | 5.3 / 4.5 |
-| `Result<int, enum>` | 4.5 / 3.7 | 4.8 / 3.6 | 3.6 / 2.8 |
-| `Result<int, std::string>` | 4.7 / 3.7 | 5.0 / 3.7 | 11.9 / 9.4 |
-| `Result<int, Error>` with `fail` and `.context()` | 4.5 / 6.0 | 5.3 / 6.9 | 52.7 / 59.6 |
-| `collect` (stops at the first error) | 5.2 / 3.7 | 0.41 / 0.25 | 0.02 / 0.02 |
-| `collect_all` (keeps every error) | 5.8 / 4.0 | 5.68 / 3.78 | 4.52 / 3.24 |
+| `Option`: `filter`, `map`, `unwrap_or` | 2.9 / 3.0 | 3.0 / 2.9 | 2.2 / 2.2 |
+| `std::optional`: `and_then`, `transform`, `value_or` (C++23) | 2.9 / 2.9 | 3.0 / 2.8 | 2.2 / 2.1 |
+| `std::optional`, the same by hand | 2.9 / 2.8 | 3.0 / 2.7 | 2.2 / 1.9 |
+| `RESULT_TRY_ASSIGN` on `std::expected` (C++23) | 5.6 / 5.0 | 5.8 / 4.9 | 3.3 / 2.8 |
+| `std::expected`, early returns by hand | 5.5 / 4.8 | 5.8 / 4.7 | 3.3 / 2.8 |
+| `Result<int, enum>` | 2.8 / 2.4 | 2.9 / 2.4 | 2.2 / 1.8 |
+| `Result<int, std::string>` | 2.9 / 2.4 | 3.1 / 2.3 | 7.2 / 5.7 |
+| `Result<int, Error>` with `fail` and `.context()` | 2.8 / 3.6 | 3.3 / 4.1 | 34.4 / 37.6 |
+| `collect` (stops at the first error) | 3.2 / 2.3 | 0.25 / 0.16 | 0.01 / 0.01 |
+| `collect_all` (keeps every error) | 3.6 / 2.5 | 3.5 / 2.3 | 2.7 / 1.9 |
 
-- `Option`'s methods cost 7–16% more than the hand-written `std::optional` code with Clang; GCC
-  compiles the hand-written loop worse, so `Option` comes out ahead there.
+- `Option`'s methods cost the same as `std::optional`'s with GCC. With Clang they cost up to 16%
+  more than the hand-written loop, and about the same as `std::optional`'s methods.
+- With GCC 15, a `const std::optional` local can make a loop twice as slow: GCC stores it to the
+  stack in two parts and reads it back in one, which stalls the CPU. `const` locals of `Option`
+  and `Result` don't hit this.
 - `?` on a `std::expected` costs the same as writing the early returns by hand.
-- `result::Error` costs nothing extra while nothing fails (with GCC; about 1.6 times an enum
-  error with Clang, as its `Result` isn't trivially copyable). A failure costs about 100 ns: the
-  message is formatted and the error and its context are allocated. Use an enum error in hot
+- `result::Error` costs nothing extra while nothing fails with GCC, and about 1.5 times an enum
+  error with Clang, as its `Result` isn't trivially copyable. A failure costs about 65 ns: the
+  message is formatted, and the error and its context are allocated. Use an enum error in hot
   loops where failures are common.
 - `collect` stops reading at the first error, so its per-input cost falls as errors get common;
   `collect_all` always reads everything.
 
 **Niche storage**: summing 1 Mi `Option<Fd>` (4 bytes each, with a `niche_traits`) takes
-**305 / 261 µs**, against **535 / 441 µs** for `std::optional<Fd>` (8 bytes each): half the
-memory, about 40% less time.
+**187 / 160 µs**, against **345 / 291 µs** for `std::optional<Fd>` (8 bytes each): half the
+memory, about 45% less time.
 
 **Generated code** (`benches/codegen.cpp`, `cx asm benches/codegen.cpp <function> --release`):
-`unwrap()` on an `Ok` takes 1.1 / 1.2 ns, a `map`/`and_then`/`map_err` chain 1.2 / 1.9 ns, and two
-`RESULT_TRY_ASSIGN` steps 2.2 / 2.7 ns, against 4.0 / 4.2 ns for the same two steps written with
-`if` and `unwrap_unchecked`.
+`unwrap()` on an `Ok` takes 0.67 / 0.67 ns, a `map`/`and_then`/`map_err` chain 0.70 / 1.08 ns, and
+two `RESULT_TRY_ASSIGN` steps 1.34 / 1.53 ns. The same two steps written by hand take 2.78 / 1.54
+ns. Clang compiles both into the same instructions. GCC turns the hand-written second check into
+a branch, which the benchmark's one-in-eight failures make mispredict, and `RESULT_TRY_ASSIGN`'s
+into a conditional move; when nothing fails, the hand-written version is the faster one (1.12
+against 1.31 ns). Neither is faster in general.
 
 ## Development
 

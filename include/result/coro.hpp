@@ -21,8 +21,9 @@
  * that converts to `Result<T, E>` (`Ok(x)`, `Err(e)`, another `Result`, or a bare value of type
  * `T`); `co_return Ok();` for `Result<void, E>`.
  *
- * The coroutine frame is allocated on the heap unless the compiler elides it, so this is
- * convenient rather than free; `RESULT_TRY_ASSIGN` costs nothing.
+ * Each call needs a coroutine frame. Frames are recycled per thread (see `detail::FramePool`), so
+ * a call doesn't reach the heap once the first frame of its size is cached; still, a call costs
+ * more than `RESULT_TRY_ASSIGN`, which costs nothing.
  *
  * This is a separate header because it changes what `co_await` means in functions returning
  * `Result`, and it needs `<coroutine>`.
@@ -45,44 +46,170 @@ namespace result {
 
 namespace detail {
 
-#if defined(__GNUC__) && !defined(__clang__)
-/**
- * @brief Frees coroutine frames one step late, on GCC.
- *
- * A `Result` coroutine that `co_await`s an `Err` is destroyed from `await_suspend`, which the
- * standard allows. GCC's ramp function (the part of the coroutine that runs before the first
- * suspension) still reads the frame after that, so the frame's memory must outlive the
- * destruction a little: each freed frame is released when the next one is, or when the thread
- * ends.
- */
-class DeferredFrameFree {
-public:
-    DeferredFrameFree() = default;
-    DeferredFrameFree(const DeferredFrameFree&) = delete;
-    DeferredFrameFree& operator=(const DeferredFrameFree&) = delete;
-    ~DeferredFrameFree() { release(); }
+/** @cond RESULT_INTERNAL */
+#if defined(__SANITIZE_ADDRESS__)
+#define RESULT_DETAIL_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define RESULT_DETAIL_ASAN 1
+#endif
+#endif
+#if !defined(RESULT_DETAIL_ASAN)
+#define RESULT_DETAIL_ASAN 0
+#endif
+/** @endcond */
 
-    /** @brief Frees the previously deferred frame and defers this one. */
-    void defer(void* frame, std::size_t size) noexcept {
-        release();
-        frame_ = frame;
-        size_ = size;
+/**
+ * @brief Recycles the frames of `Result` and `Option` coroutines, per thread.
+ *
+ * Every call to such a coroutine needs a frame, and compilers rarely elide its allocation (GCC
+ * never does). A freed frame goes into a small per-thread cache, sorted by size class, and the
+ * next frame of the same class reuses it instead of calling `::operator new`. The cache holds at
+ * most `per_class` frames in each of `classes` size classes (up to 1 KiB), so at most 64 KiB per
+ * thread; bigger frames go straight to the global allocator. These coroutines never suspend, so a
+ * frame is always freed on the thread that allocated it.
+ *
+ * On GCC, the most recently freed frame is kept aside for one more step before it can be reused
+ * or released. A `Result` coroutine that `co_await`s an `Err` is destroyed from `await_suspend`,
+ * which the standard allows, but GCC's ramp function (the part of the coroutine that runs before
+ * the first suspension) still reads the frame after that, so the memory must outlive the
+ * destruction a little.
+ *
+ * Built with AddressSanitizer, frames go back to the global allocator (still one step late on
+ * GCC), so the sanitizer keeps catching uses after free.
+ *
+ * The pool is constant-initialized and trivially destructible, so reaching it needs no TLS
+ * guard. The frames it holds are freed at thread exit by a `FramePoolCleanup`, set up by the
+ * first allocation that misses the cache.
+ */
+class FramePool {
+public:
+    /** @brief The width of a size class in bytes. */
+    static constexpr std::size_t granule = 64;
+    /** @brief The number of size classes: frames up to `granule * classes` bytes are cached. */
+    static constexpr std::size_t classes = 16;
+    /** @brief The most frames cached in each size class. */
+    static constexpr unsigned char per_class = 4;
+
+    /**
+     * @brief Allocates a frame of `size` bytes, reusing a cached one of its size class.
+     *
+     * @param size the frame size the compiler asks for.
+     * @return memory aligned like `::operator new`'s.
+     */
+    void* allocate(std::size_t size) {
+        const std::size_t c = class_of(size);
+        if (c < classes && heads_[c] != nullptr) {
+            Node* node = heads_[c];
+            heads_[c] = node->next;
+            --counts_[c];
+            return node;
+        }
+        if (!cleanup_registered_) {
+            register_cleanup();
+        }
+        return ::operator new(rounded(size));
+    }
+
+    /**
+     * @brief Takes back a frame from `allocate(size)`: caches it, or frees it.
+     *
+     * @param frame the frame.
+     * @param size the size it was allocated with.
+     */
+    void deallocate(void* frame, std::size_t size) noexcept {
+#if defined(__GNUC__) && !defined(__clang__)
+        std::swap(frame, deferred_);
+        std::swap(size, deferred_size_);
+        if (frame == nullptr) {
+            return;
+        }
+#endif
+        const std::size_t c = class_of(size);
+        if (pooled && c < classes && counts_[c] < per_class) {
+            heads_[c] = ::new (frame) Node{heads_[c]};
+            ++counts_[c];
+            return;
+        }
+        ::operator delete(frame, rounded(size));
+    }
+
+    /**
+     * @brief Frees every cached frame, and from now on frees frames instead of caching them: every
+     * size class is marked full.
+     */
+    void close() noexcept {
+        for (std::size_t c = 0; c < classes; ++c) {
+            while (heads_[c] != nullptr) {
+                Node* node = heads_[c];
+                heads_[c] = node->next;
+                ::operator delete(static_cast<void*>(node), (c + 1) * granule);
+            }
+            counts_[c] = per_class;
+        }
+#if defined(__GNUC__) && !defined(__clang__)
+        if (deferred_ != nullptr) {
+            ::operator delete(deferred_, rounded(deferred_size_));
+            deferred_ = nullptr;
+        }
+#endif
     }
 
 private:
-    void release() noexcept {
-        if (frame_ != nullptr) {
-            ::operator delete(frame_, size_);
-            frame_ = nullptr;
+    /** @brief A cached frame: the next one of its class. */
+    struct Node {
+        Node* next;
+    };
+
+    /** @brief Whether frames are cached at all: not under AddressSanitizer. */
+    static constexpr bool pooled = !RESULT_DETAIL_ASAN;
+
+    /** @brief The size class of a frame of `size` bytes; `classes` or more when it isn't cached. */
+    static constexpr std::size_t class_of(std::size_t size) noexcept { return (size - 1) / granule; }
+
+    /** @brief The bytes allocated for a frame of `size` bytes: its class's full width, when cached. */
+    static constexpr std::size_t rounded(std::size_t size) noexcept {
+        if constexpr (pooled) {
+            return class_of(size) < classes ? (class_of(size) + 1) * granule : size;
+        } else {
+            return size;
         }
     }
 
-    void* frame_ = nullptr;
-    std::size_t size_ = 0;
+    /**
+     * @brief Makes sure `close()` runs at thread exit. Called on the first allocation that misses
+     * the cache, which comes before any frame is cached. Defined after `FramePoolCleanup`.
+     */
+    void register_cleanup() noexcept;
+
+    Node* heads_[classes] = {};
+    unsigned char counts_[classes] = {};
+    bool cleanup_registered_ = false;
+#if defined(__GNUC__) && !defined(__clang__)
+    void* deferred_ = nullptr;
+    std::size_t deferred_size_ = 0;
+#endif
 };
 
-inline thread_local DeferredFrameFree deferred_frame_free;
+/** @brief This thread's frame pool. */
+inline constinit thread_local FramePool frame_pool;
+
+/** @brief Closes this thread's frame pool when the thread ends. */
+struct FramePoolCleanup {
+    FramePoolCleanup() = default;
+    FramePoolCleanup(const FramePoolCleanup&) = delete;
+    FramePoolCleanup& operator=(const FramePoolCleanup&) = delete;
+    ~FramePoolCleanup() { frame_pool.close(); }
+};
+
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::cold, gnu::noinline]]
 #endif
+inline void FramePool::register_cleanup() noexcept {
+    cleanup_registered_ = true;
+    static thread_local FramePoolCleanup cleanup;
+    static_cast<void>(cleanup);
+}
 
 template <class Ret>
 class TryPromise;
@@ -199,15 +326,10 @@ public:
         out_->emplace(std::forward<Residual>(residual));
     }
 
-#if defined(__GNUC__) && !defined(__clang__)
-    /**
-     * @brief Allocates the frame. Not inlined, so GCC pairs it with the `operator delete` below
-     * instead of with the global one (`-Wmismatched-new-delete`).
-     */
-    [[gnu::noinline]] static void* operator new(std::size_t size) { return ::operator new(size); }
-    /** @brief Frees the frame one step late; see `DeferredFrameFree`. */
-    static void operator delete(void* frame, std::size_t size) noexcept { deferred_frame_free.defer(frame, size); }
-#endif
+    /** @brief Allocates the frame, reusing a recycled one; see `FramePool`. */
+    static void* operator new(std::size_t size) { return frame_pool.allocate(size); }
+    /** @brief Gives the frame back to this thread's `FramePool`. */
+    static void operator delete(void* frame, std::size_t size) noexcept { frame_pool.deallocate(frame, size); }
 
 private:
     friend class TryReturn<Ret>;
