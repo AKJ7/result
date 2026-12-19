@@ -1,5 +1,53 @@
 # Changelog
 
+## 1.1.0 - 2026-12-19
+
+### Added
+
+- `result::Option<T>` (`<result/option.hpp>`): Rust's `Option` with every stable method, `Some`
+  and `None`, `Option<T&>`, comparison (`None` before every `Some`), hashing, formatting
+  (`Some(3)`, `None`), iteration, and `collect`, `sum` and `product` over ranges of `Option`s. It
+  converts to and from `std::optional` implicitly and has `std::optional`'s method names.
+- `result::Error` and `result::BasicError<Kind>` (`<result/error.hpp>`): an owning error with a
+  chain of context messages and the place it was created, like Rust's anyhow. `result::fail`,
+  `RESULT_ENSURE`, `RESULT_BAIL`; `r.context(msg)`, `r.with_context(f)` and `r.with_kind(k)` on
+  `Result`; `result::context(msg)` and `result::with_kind(k)` for `map_err` and
+  `std::expected::transform_error`; `downcast<T>()` to the original error; `Error::join`.
+  Exceptions, `std::error_code`, error-code enums and formattable types convert to it.
+- `result::try_traits`: `RESULT_TRY`, `RESULT_TRY_ASSIGN`, `RESULT_TRY_VOID` and `co_await` now
+  accept `std::expected` (C++23), `std::optional`, `result::Option` and any type with a
+  specialization, not only `Result`. `Err(e)` converts to `std::expected` in C++23.
+- Coroutines returning `result::Option`.
+- `result::collect_all`, `result::collect_all_to` and `result::zip_all`, which keep every error
+  instead of the first.
+- `result::termination<E>`, to choose the output and exit status of an error returned from
+  `main`, and `result::ExitCode` for `Result<ExitCode, E>`. `RESULT_MAIN` accepts functions
+  returning `ExitCode`.
+- `Result::propagate()`: `Err(error)` from a failed `Result`, to return it from a function with
+  another value type.
+- Niche storage: `result::niche_traits<T>` makes `Option<T>` and `Result<void, T>` as small as
+  `T`; `Option<T&>` is one pointer.
+- `std::format(L"...")` and wide streams for `Result` and `Option`.
+- `<result/macros.hpp>` (the macros alone) and `modules/result.cppm`, the library as a C++20
+  module.
+- Debugger support: GDB printers, LLDB formatters and a Visual Studio `.natvis` file in `tools/`.
+- Clang warns (`-Wdangling`) about references into temporaries from `Error::message()`,
+  `Option::insert()` and the like.
+- Without GNU statement expressions (MSVC), `RESULT_TRY` is a compile error that names the
+  alternatives. `RESULT_HAS_STATEMENT_EXPRESSIONS` can be predefined.
+- Examples `try_anything`, `propagate`, `validate`, `exit_codes`, `niche` and `wide_format`; a
+  `features` benchmark (`Option`, niches, `Error`, `?` on `std::expected`, `collect_all`) and a
+  `release-cxx23` profile for the `std::expected` benchmarks. The README has a features overview
+  and the benchmark results.
+- CI on Linux, macOS and Windows, and `scripts/check-headers.sh`, `check-debuggers.sh` and
+  `check-module.sh`, which the release script runs.
+
+### Changed
+
+- `<result/coro.hpp>` includes `<result/option.hpp>`, for `Option` coroutines.
+- `r.context(msg)` makes the message a `std::string` only for an `Err`, so it never allocates on
+  the `Ok` path.
+
 ## 1.0.0 - 2026-12-18
 
 The first release: Rust's `std::result::Result<T, E>` (as of Rust 1.100) for C++20, header-only.

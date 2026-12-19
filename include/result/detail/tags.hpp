@@ -8,11 +8,19 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#include <version>
+
+#if defined(__cpp_lib_expected)
+#include <expected>
+#endif
 
 namespace result {
 
 template <class T, class E>
 class Result;
+
+template <class T>
+class Option;
 
 /**
  * @brief An `Ok` value waiting to become a `Result<T, E>`.
@@ -45,6 +53,25 @@ template <class E>
 struct ErrTag {
     /** @brief The error, moved into the `Result` when the tag converts. */
     E value;
+
+#if defined(__cpp_lib_expected)
+    /**
+     * @brief Converts to a `std::expected` holding the error (C++23), so `return Err(e);` and
+     * `RESULT_TRY` also work in functions that return `std::expected`.
+     */
+    ///@{
+    template <class U, class G>
+        requires std::is_constructible_v<G, const E&>
+    constexpr operator std::expected<U, G>() const& { // NOLINT(google-explicit-constructor)
+        return std::expected<U, G>(std::unexpect, value);
+    }
+    template <class U, class G>
+        requires std::is_constructible_v<G, E&&>
+    constexpr operator std::expected<U, G>() && { // NOLINT(google-explicit-constructor)
+        return std::expected<U, G>(std::unexpect, std::forward<E>(value));
+    }
+    ///@}
+#endif
 };
 
 /**
@@ -155,5 +182,31 @@ inline constexpr InPlaceErr in_place_err{};
  */
 template <class To, class From>
 struct error_from {};
+
+/**
+ * @brief Declares a value of `T` that never occurs as a real value, so `Option<T>` (and
+ * `Result<void, T>`) can use it for "empty" and need no extra flag: Rust's niche optimization.
+ *
+ * @code
+ * template <>
+ * struct result::niche_traits<Handle> {
+ *     static constexpr Handle invalid() noexcept { return Handle{-1}; }
+ *     static constexpr bool is_invalid(const Handle& h) noexcept { return h.fd == -1; }
+ * };
+ *
+ * static_assert(sizeof(result::Option<Handle>) == sizeof(Handle));
+ * @endcode
+ *
+ * - `Option<T>` stores `invalid()` for `None`; `Some(invalid())` reads back as `None`.
+ * - `Result<void, T>` stores `invalid()` for `Ok`, so `invalid()` must be the "no error" value
+ *   (for an error enum, the zero value is the usual choice); `Err(invalid())` reads back as `Ok`.
+ *
+ * Only for trivially copyable types. `Option<T&>` uses a null pointer without a specialization.
+ * The primary template has no members, which means "no niche".
+ *
+ * @tparam T the type.
+ */
+template <class T>
+struct niche_traits {};
 
 } // namespace result

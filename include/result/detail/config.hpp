@@ -7,6 +7,8 @@
 #include <utility>
 #include <version>
 
+#include "macro_config.hpp"
+
 /**
  * @def RESULT_HAS_EXCEPTIONS
  * @brief 1 when the library may throw, 0 otherwise.
@@ -36,13 +38,15 @@
 #endif
 
 /**
- * @def RESULT_HAS_STATEMENT_EXPRESSIONS
- * @brief 1 when the compiler supports GNU statement expressions, which `RESULT_TRY` needs.
+ * @def RESULT_LIFETIMEBOUND
+ * @brief Marks a member function whose result refers into the object, so Clang warns
+ * (`-Wdangling`) when it is called on a temporary: `std::string_view m = make_error().message();`.
+ * Empty on other compilers.
  */
-#if defined(__GNUC__) || defined(__clang__)
-#define RESULT_HAS_STATEMENT_EXPRESSIONS 1
+#if defined(__clang__)
+#define RESULT_LIFETIMEBOUND [[clang::lifetimebound]]
 #else
-#define RESULT_HAS_STATEMENT_EXPRESSIONS 0
+#define RESULT_LIFETIMEBOUND
 #endif
 
 /** @cond RESULT_INTERNAL */
@@ -54,8 +58,12 @@
 #define RESULT_DETAIL_COLD
 #endif
 
-#define RESULT_DETAIL_CAT_IMPL(a, b) a##b
-#define RESULT_DETAIL_CAT(a, b) RESULT_DETAIL_CAT_IMPL(a, b)
+#if defined(_MSC_VER) && !defined(__clang__)
+#define RESULT_DETAIL_NO_UNIQUE_ADDRESS [[msvc::no_unique_address]]
+#else
+#define RESULT_DETAIL_NO_UNIQUE_ADDRESS [[no_unique_address]]
+#endif
+
 /** @endcond */
 
 namespace result::detail {

@@ -1,0 +1,184 @@
+# Tests `result` on Linux (GCC and Clang, oldest and newest), macOS (Apple Clang) and Windows
+# (MSVC), and runs the checks the test suite doesn't cover: each header on its own and in other
+# configurations, the include cost, the GDB printers, the C++20 module, the examples, the
+# consumer project, the documentation and code coverage.
+name: ci
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest compilers that are meant to work, from the runner image.
+          - name: linux-gcc-13
+            os: ubuntu-24.04
+            cxx: g++-13
+            profiles: debug release asan cxx23
+          - name: linux-clang-18
+            os: ubuntu-24.04
+            cxx: clang++-18
+            profiles: debug release asan cxx23
+          # The newest ones Ubuntu 24.04 ships.
+          - name: linux-gcc-14
+            os: ubuntu-24.04
+            cxx: g++-14
+            apt: g++-14
+            profiles: debug release asan cxx23
+          - name: linux-clang-20
+            os: ubuntu-24.04
+            cxx: clang++-20
+            apt: clang-20
+            profiles: debug release asan cxx23
+          - name: macos
+            os: macos-latest
+            profiles: debug release asan cxx23
+          # MSVC: the cxx23 profile passes a GCC-style flag, and MSVC has no UBSan.
+          - name: windows-msvc
+            os: windows-latest
+            profiles: debug release
+    env:
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # cl.exe, the Windows SDK and their environment: what Visual Studio's vcvars64.bat sets,
+      # exported for the later steps.
+      - name: MSVC developer environment
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "no Visual Studio with the C++ tools found" }
+          $before = @{}
+          Get-ChildItem env: | ForEach-Object { $before[$_.Name] = $_.Value }
+          $lines = cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set"
+          if ($LASTEXITCODE -ne 0) { throw "vcvars64.bat failed" }
+          foreach ($line in $lines) {
+            if ($line -match '^([^=]+)=(.*)$' -and $before[$Matches[1]] -ne $Matches[2]) {
+              "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
+
+      - name: Install the compiler
+        if: matrix.apt
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${{ matrix.apt }}
+
+      - uses: AKJ7/cortex/setup-cx@v1
+
+      - name: Tests
+        shell: bash
+        run: |
+          for profile in ${{ matrix.profiles }}; do
+            case "$profile" in
+              debug) args=() ;;
+              release) args=(--release) ;;
+              *) args=(--profile "$profile") ;;
+            esac
+            echo "::group::cx test $profile"
+            cx test "${args[@]}" --deny-warnings
+            echo "::endgroup::"
+          done
+
+      - name: Consumer project
+        shell: bash
+        working-directory: consumer
+        run: cx run -q
+
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # GCC 14 and Clang 20 build C++20 modules (with clang-scan-deps from clang-tools-20, and
+      # Ninja); gdb runs the printer check.
+      - name: Install the tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-14 clang-20 clang-tools-20 ninja-build gdb
+
+      - uses: AKJ7/cortex/setup-cx@v1
+
+      - name: Headers, configurations and include cost
+        run: |
+          CXX=g++-14 scripts/check-headers.sh
+          CXX=clang++-20 scripts/check-headers.sh
+
+      - name: GDB printers
+        run: |
+          CXX=g++-14 scripts/check-debuggers.sh
+          CXX=clang++-20 scripts/check-debuggers.sh
+
+      - name: C++20 module
+        run: |
+          CXX=g++-14 scripts/check-module.sh
+          rm -rf target/module-check
+          CXX=clang++-20 scripts/check-module.sh
+
+      - name: Examples
+        env:
+          CXX: g++-14
+        run: |
+          cx build --examples --deny-warnings
+          for example in examples/*.cpp; do
+            name=$(basename "$example" .cpp)
+            [ "$name" = main ] && continue
+            "target/debug/examples/$name" >/dev/null
+          done
+          target/debug/examples/main 3 4 >/dev/null
+          if target/debug/examples/main 3 x 2>/dev/null; then
+            echo "example main should fail on bad input" >&2
+            exit 1
+          fi
+
+      - name: Benchmarks build
+        env:
+          CXX: g++-14
+        run: cx bench -- --benchmark_min_time=0.001s >/dev/null
+
+      - name: Documentation
+        run: |
+          log=$(cx doc --no-deps 2>&1)
+          if grep warning <<<"$log"; then exit 1; fi
+
+  coverage:
+    runs-on: ubuntu-24.04
+    env:
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-14
+
+      - uses: AKJ7/cortex/setup-cx@v1
+
+      - name: Coverage
+        run: |
+          cx test --coverage
+          cx test --coverage --report lcov --output coverage.info
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage.info

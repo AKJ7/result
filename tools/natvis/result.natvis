@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Visual Studio visualizers for the result library: Result, Option and Error show as Rust's Debug
+  text, e.g. Ok(3), Err("boom"), Some(3), None. Add this file to a project (or to
+  %USERPROFILE%\Documents\Visual Studio 2022\Visualizers). It reads the library's storage layout,
+  so it belongs to the version it ships with.
+-->
+<AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
+  <Type Name="result::detail::Empty">
+    <DisplayString>()</DisplayString>
+  </Type>
+
+  <Type Name="result::detail::RefBox&lt;*&gt;">
+    <DisplayString Condition="ptr == 0">&lt;null&gt;</DisplayString>
+    <DisplayString>{*ptr}</DisplayString>
+    <Expand>
+      <ExpandedItem Condition="ptr != 0">*ptr</ExpandedItem>
+    </Expand>
+  </Type>
+
+  <Type Name="result::Result&lt;*,*&gt;">
+    <DisplayString Condition="flag_.value">Ok({val_})</DisplayString>
+    <DisplayString Condition="!flag_.value">Err({err_})</DisplayString>
+    <!-- Result<void, E> with a niche has no flag: the error holds its "no error" value for Ok. -->
+    <DisplayString>Result(niche: {err_})</DisplayString>
+    <Expand>
+      <Item Name="value" Condition="flag_.value">val_</Item>
+      <Item Name="error" Condition="!flag_.value">err_</Item>
+    </Expand>
+  </Type>
+
+  <Type Name="result::Option&lt;*&gt;">
+    <DisplayString Condition="flag_.value">Some({val_})</DisplayString>
+    <DisplayString Condition="!flag_.value">None</DisplayString>
+    <!-- With a niche (Option<T&>, or a niche_traits specialization) there is no flag. -->
+    <DisplayString>Option(niche: {val_})</DisplayString>
+    <Expand>
+      <Item Name="value" Condition="flag_.value">val_</Item>
+    </Expand>
+  </Type>
+
+  <Type Name="result::BasicError&lt;*&gt;">
+    <DisplayString Condition="node_._Mypair._Myval2 == 0">Error(&lt;moved-from&gt;)</DisplayString>
+    <DisplayString>Error({node_._Mypair._Myval2->messages})</DisplayString>
+    <Expand>
+      <ExpandedItem Condition="node_._Mypair._Myval2 != 0">node_._Mypair._Myval2->messages</ExpandedItem>
+    </Expand>
+  </Type>
+</AutoVisualizer>
