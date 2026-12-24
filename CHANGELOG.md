@@ -35,6 +35,27 @@
 ### Changed
 
 - Including `<result/result.hpp>` costs about a quarter more preprocessed code (the new members).
+- `import result;` needs GCC 15, or Clang 20 or newer: GCC 14's module support can't build the
+  module (a missing guard variable at link time, and an internal compiler error on the
+  workaround). CI checks the module with Clang 20.
+- Windows (MSVC) runs in CI, but its job may fail: cx 1.5.0 compiles the tests as C++17 on MSVC,
+  because googletest's `-std:c++17` follows the package's `-std:c++20`.
+
+### Fixed
+
+- Coroutines on GCC 13 and 14: a `Result` or `Option` coroutine that an exception left crashed
+  with a double free, because these compilers free the frame twice. The second free is ignored.
+- Coroutines on Clang 18 and older didn't compile: the frame cache called the sized
+  `operator delete`, which these compilers don't enable by default. It is used only where it
+  exists.
+- `Result`'s `<=>` on Clang 20 and older with libstdc++ 14: checking whether a `Result` of a type
+  that only has `==` can be ordered was a hard error inside `<compare>` instead of `false`.
+- Tests that assumed libstdc++'s `noexcept` on `std::string_view`'s and `std::optional`'s
+  constructors failed with libc++ (macOS), and the consumer project used `std::expected` where
+  it doesn't exist (Clang 18 with libstdc++).
+- CI ran nothing: the workflow used `setup-cx@v1`, a tag that doesn't exist, so every job failed
+  before building. It pins `setup-cx@v1.5.0`, and the Clang jobs install the sanitizer runtimes
+  the `asan` profile needs. GCC 13 and 14, Clang 18 and 20, and Apple Clang now pass.
 
 ## 1.2.0 - 2026-12-19
 

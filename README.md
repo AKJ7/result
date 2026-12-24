@@ -79,8 +79,9 @@ result = "^1"
 ```
 
 - Include `<result/result.hpp>`, and `<result/option.hpp>`, `<result/error.hpp>`,
-  `<result/coro.hpp>`, `<result/bracket.hpp>` or `<result/lazy.hpp>` for those parts. Make values with `Ok(x)`, `Ok()` (for `Result<void, E>`)
-  and `Err(e)`. A bare value doesn't convert, so `Result<int, int>` is never ambiguous.
+  `<result/coro.hpp>`, `<result/bracket.hpp>` or `<result/lazy.hpp>` for those parts. Make
+  values with `Ok(x)`, `Ok()` (for `Result<void, E>`) and `Err(e)`. A bare value doesn't
+  convert, so `Result<int, int>` is never ambiguous.
 - Rust's names are kept. Only `and`, `or` and `xor` are renamed, to `and_`, `or_` and `xor_`,
   because they are C++ keywords.
 - On a temporary (or `std::move(r)`) methods move the payload out; on a named `Result` they pass
@@ -98,10 +99,14 @@ result = "^1"
 
 ## Compilers, debuggers and modules
 
-- **Compilers:** GCC and Clang (C++20 and C++23) are tested on every change, on Linux and macOS;
-  MSVC builds the tests in C++20. `RESULT_TRY`, the expression form of `?`, needs GCC or Clang;
-  elsewhere it is a compile error that names `RESULT_TRY_ASSIGN`, `RESULT_TRY_VOID` and
-  `co_await`, which work everywhere.
+- **Compilers:** CI tests every change with GCC 13 and 14, Clang 18 and 20 (with libstdc++) and
+  Apple Clang (with libc++), in C++20 and C++23, with AddressSanitizer and UBSan, and the
+  maintainer's machine adds GCC 15 and Clang 21. GCC 13 and Clang 18 are the oldest supported. The
+  `std::expected` interop needs C++23 and a standard library that has it (not Clang 18 with
+  libstdc++). MSVC isn't verified yet: CI builds with it, but cx 1.5.0 compiles the tests as
+  C++17 there.
+- **`RESULT_TRY`**, the expression form of `?`, needs GCC or Clang; elsewhere it is a compile
+  error that names `RESULT_TRY_ASSIGN`, `RESULT_TRY_VOID` and `co_await`, which work everywhere.
 - **Debuggers:** `tools/gdb/result_printers.py`, `tools/lldb/result_formatters.py` and
   `tools/natvis/result.natvis` show a `Result` as `Ok(3)`, an `Option` as `Some(3)` and an
   `Error` as `Error("outer: inner")`. Load them with `source <path>` in `~/.gdbinit`,
@@ -224,8 +229,9 @@ against 1.31 ns). Neither is faster in general.
 $ cx test                          # GoogleTest suite (debug)
 $ cx test --profile asan           # with AddressSanitizer and UBSan
 $ cx test --profile cxx23          # C++23: the std::expected interop
+$ cx test --profile tsan           # with ThreadSanitizer
 $ CXX=clang++ cx test --release --deny-warnings
-$ cx bench --profile release       # Google Benchmark; see Benchmarks above
+$ cx bench                         # Google Benchmark, release profile; see Benchmarks above
 $ cx doc --no-deps --open
 $ scripts/check-headers.sh         # each header alone, no exceptions/RTTI/format, include cost
 $ scripts/check-debuggers.sh       # the GDB printers
