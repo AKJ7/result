@@ -1,7 +1,9 @@
 # Preprocessed size in bytes of the library's own code in each header (scripts/check-headers.sh).
 # The check allows 10% more; record new sizes with scripts/check-headers.sh --update-budget.
-result.hpp|114011
-result.hpp -DRESULT_NO_FORMAT|108706
-option.hpp|160072
-error.hpp|125691
-coro.hpp|165254
+result.hpp|144518
+result.hpp -DRESULT_NO_FORMAT|139214
+option.hpp|197938
+error.hpp|157188
+coro.hpp|205576
+lazy.hpp|161316
+bracket.hpp|152126

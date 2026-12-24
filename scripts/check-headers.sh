@@ -4,8 +4,9 @@
 #   1. each public header compiles on its own, warning-free (-Wall -Wextra -Wpedantic -Werror);
 #   2. tests/headers/smoke.cpp builds and runs in C++20 and C++23, with -fno-exceptions -fno-rtti,
 #      with RESULT_NO_FORMAT, and without GNU statement expressions (as on MSVC);
-#   3. <result/error.hpp> stops with its own #error under RESULT_NO_FORMAT, and RESULT_TRY with a
-#      clear static_assert without statement expressions;
+#   3. <result/error.hpp> stops with its own #error under RESULT_NO_FORMAT, RESULT_TRY with a
+#      clear static_assert without statement expressions, and misused combinators (merge, with_ec,
+#      recover<T>, and_also, ensure) with a static_assert that names them;
 #   4. the include cost: the preprocessed size of the library's own code (not the standard
 #      library's) in each header stays within 10% of scripts/include-budget.txt.
 #      `--update-budget` records the current sizes.
@@ -25,7 +26,7 @@ fail() {
     exit 1
 }
 
-headers=(result.hpp option.hpp error.hpp coro.hpp macros.hpp)
+headers=(result.hpp option.hpp error.hpp coro.hpp macros.hpp lazy.hpp bracket.hpp)
 
 echo "== each header on its own ($cxx)"
 for h in "${headers[@]}"; do
@@ -67,6 +68,25 @@ if msg=$(echo "$src" | "$cxx" -std=c++20 -Iinclude -DRESULT_HAS_STATEMENT_EXPRES
     fail "RESULT_TRY compiled without statement expressions"
 fi
 grep -q "RESULT_TRY needs GNU statement expressions" <<<"$msg" || fail "RESULT_TRY's error message is missing: $msg"
+# Each misuse must fail to compile with the message after the `|`.
+misuses=(
+    "auto x = result::Result<int, long>(result::Ok(1)).merge();|merge: needs a Result<T, T>"
+    "auto x = result::with_ec([] { return 1; });|with_ec: the function must accept the error code"
+    "auto x = result::Result<int, int>(result::Ok(1)).recover<int>([] { return 0; });|recover<X>: needs a Result<T, Error>"
+    "auto x = result::Result<int, int>(result::Ok(1)).and_also([](int) { return 1; });|and_also: the function must return a Result"
+    "auto x = result::Result<int, int>(result::Ok(1)).ensure([](int) { return 1; }, \"e\");|ensure: the error"
+    "auto x = result::Result<int, int>(result::Ok(1)).and_then_some([](int) { return 1; }, 0);|and_then_some: the function must return"
+)
+for misuse in "${misuses[@]}"; do
+    code=${misuse%%|*}
+    expected=${misuse#*|}
+    src="#include <result/result.hpp>
+void f() { $code static_cast<void>(x); }"
+    if msg=$(echo "$src" | "$cxx" -std=c++20 -Iinclude -x c++ -fsyntax-only - 2>&1); then
+        fail "this misuse compiled: $code"
+    fi
+    grep -qF "$expected" <<<"$msg" || fail "the message for \`$code\` is missing \`$expected\`: $msg"
+done
 echo "ok"
 
 echo "== include cost"
@@ -74,7 +94,7 @@ budget=scripts/include-budget.txt
 update=false
 [[ "${1:-}" == --update-budget ]] && update=true
 $update && : >"$budget.new"
-for variant in "result.hpp|" "result.hpp|-DRESULT_NO_FORMAT" "option.hpp|" "error.hpp|" "coro.hpp|"; do
+for variant in "result.hpp|" "result.hpp|-DRESULT_NO_FORMAT" "option.hpp|" "error.hpp|" "coro.hpp|" "lazy.hpp|" "bracket.hpp|"; do
     h=${variant%%|*}
     flags=${variant#*|}
     # shellcheck disable=SC2086

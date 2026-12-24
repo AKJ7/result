@@ -193,6 +193,7 @@ public:
             node_->location = other.node_->location;
             node_->source = std::move(other.node_->source);
             node_->source_type = other.node_->source_type;
+            node_->notes = std::move(other.node_->notes);
             other.node_.reset();
         }
     }
@@ -302,6 +303,33 @@ public:
     [[nodiscard]] BasicError context(std::string message) const& { return BasicError(*this).context(std::move(message)); }
     ///@}
 
+    /**
+     * @brief The error with a note: a second, related problem that isn't its cause, such as a
+     * cleanup that failed after it (Java's "suppressed" exceptions).
+     *
+     * Notes come after the chain: `{}` prints `write failed: disk full (while releasing: close
+     * failed)`, and `{:#}` lists them under "Notes:". `result::bracket` adds one when both the work
+     * and the release fail.
+     *
+     * @param note the note.
+     * @return the error.
+     */
+    ///@{
+    [[nodiscard]] BasicError with_note(std::string note) && {
+        if (!node_) {
+            node_ = std::make_unique<Node>();
+        }
+        node_->notes.push_back(std::move(note));
+        return std::move(*this);
+    }
+    [[nodiscard]] BasicError with_note(std::string note) const& { return BasicError(*this).with_note(std::move(note)); }
+    ///@}
+
+    /** @brief The notes, in the order they were added (see `with_note`). */
+    [[nodiscard]] std::span<const std::string> notes() const noexcept RESULT_LIFETIMEBOUND {
+        return node_ ? std::span<const std::string>(node_->notes) : std::span<const std::string>();
+    }
+
     /** @brief The kind; `Kind{}` when none was set. */
     template <class K = Kind>
         requires(!std::is_void_v<K>)
@@ -353,7 +381,7 @@ public:
 
     /**
      * @brief The text of `std::format("{}", e)`: every message on one line, outermost first,
-     * separated by `": "`.
+     * separated by `": "`, then each note in parentheses.
      */
     [[nodiscard]] std::string to_string() const {
         std::string out;
@@ -363,12 +391,17 @@ public:
             }
             out += m;
         }
+        for (const std::string& n : notes()) {
+            out += " (";
+            out += n;
+            out += ')';
+        }
         return out;
     }
 
     /**
      * @brief The text of `std::format("{:#}", e)`: the outermost message, its causes numbered on
-     * their own lines, and where the error was created.
+     * their own lines, where the error was created, and the notes.
      *
      * @code
      * failed to parse `cx.toml`
@@ -395,6 +428,14 @@ public:
         if (loc.line() != 0) {
             std::format_to(std::back_inserter(out), "\n    at {}:{}", loc.file_name(), loc.line());
         }
+        const auto all_notes = notes();
+        if (!all_notes.empty()) {
+            out += "\n\nNotes:";
+            for (const std::string& n : all_notes) {
+                out += "\n    ";
+                out += n;
+            }
+        }
         return out;
     }
 
@@ -412,6 +453,7 @@ private:
         std::shared_ptr<const void> source;
         const void* source_type = nullptr;
         kind_type kind{};
+        std::vector<std::string> notes;
     };
 
     std::unique_ptr<Node> node_;

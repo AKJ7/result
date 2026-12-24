@@ -887,6 +887,37 @@ public:
     ///@}
 
     /**
+     * @brief Runs a check that can fail on the value, and keeps the value: `filter` whose check
+     * may also be an `Option`-returning step.
+     *
+     * @code
+     * Option<User> u = find_user(id).and_also([](const User& u) { return u.account(); });   // Option<Account>
+     * @endcode
+     *
+     * @param f called with the value (`T&` on a non-`const` lvalue, otherwise `const T&`), only for
+     * a `Some`. It returns an `Option<U>` (whose value is dropped) or a `bool`.
+     * @return a copy of this `Option` (from an lvalue) or this `Option` moved (from an rvalue), or
+     * `None` when `f` returned `None` or `false`.
+     */
+    ///@{
+    template <class Fn>
+        requires std::is_invocable_v<Fn, V&> && std::is_copy_constructible_v<S>
+    [[nodiscard]] constexpr Option and_also(Fn&& f) & {
+        return and_also_impl<V&>(*this, std::forward<Fn>(f));
+    }
+    template <class Fn>
+        requires std::is_invocable_v<Fn, const V&> && std::is_copy_constructible_v<S>
+    [[nodiscard]] constexpr Option and_also(Fn&& f) const& {
+        return and_also_impl<const V&>(*this, std::forward<Fn>(f));
+    }
+    template <class Fn>
+        requires std::is_invocable_v<Fn, const V&>
+    [[nodiscard]] constexpr Option and_also(Fn&& f) && {
+        return and_also_impl<const V&>(std::move(*this), std::forward<Fn>(f));
+    }
+    ///@}
+
+    /**
      * @brief This `Some`, or `other` for `None`: Rust's `or()`.
      *
      * @param other the result for `None`; evaluated even for a `Some`.
@@ -1343,6 +1374,27 @@ private:
         return static_cast<R>(std::invoke(std::forward<Fn>(f), value_of(std::forward<Self>(self))));
     }
 
+    template <class Look, class Self, class Fn>
+    static constexpr Option and_also_impl(Self&& self, Fn&& f) {
+        using X = std::remove_cvref_t<std::invoke_result_t<Fn, Look>>;
+        static_assert(detail::option_type<X> || detail::is_optional_v<X> || std::is_same_v<X, bool>,
+                      "and_also: the function must return an Option, a std::optional or a bool");
+        if (!self.is_some()) {
+            return Option();
+        }
+        const bool keep = [&] {
+            if constexpr (std::is_same_v<X, bool>) {
+                return static_cast<bool>(std::invoke(std::forward<Fn>(f), static_cast<Look>(value_of(self))));
+            } else {
+                return std::invoke(std::forward<Fn>(f), static_cast<Look>(value_of(self))).has_value();
+            }
+        }();
+        if (!keep) {
+            return Option();
+        }
+        return Option(std::forward<Self>(self));
+    }
+
     template <class Self>
     static constexpr auto transpose_impl(Self&& self) {
         using X = typename T::value_type;
@@ -1525,6 +1577,87 @@ template <class T = void, detail::option_range Rng>
         total *= std::forward<decltype(o)>(o).unwrap_unchecked();
     }
     return Option<V>(std::in_place, std::move(total));
+}
+
+/**
+ * @brief Maps a range with a function that returns an `Option`, and collects the values: `collect`
+ * over `rng | std::views::transform(f)`.
+ *
+ * @tparam C the container for the values.
+ * @param rng the input range.
+ * @param f called with each element, up to the first `None`; returns an `Option`.
+ * @return `Some(container)` with every value in order, or `None`.
+ */
+template <class C, class Rng, class Fn>
+    requires std::ranges::input_range<Rng> && std::is_invocable_v<Fn&, std::ranges::range_reference_t<Rng>> &&
+             detail::option_type<std::invoke_result_t<Fn&, std::ranges::range_reference_t<Rng>>>
+[[nodiscard]] constexpr Option<C> try_transform(Rng&& rng, Fn&& f) {
+    return collect<C>(std::views::transform(std::forward<Rng>(rng), std::ref(f)));
+}
+
+/**
+ * @brief The first `Some` of a range of `Option`s, read lazily up to it.
+ *
+ * @param rng the range of `Option`s.
+ * @return the first `Some`'s value (copied out of an `Option<T&>`), or `None`.
+ */
+template <detail::option_range Rng>
+[[nodiscard]] constexpr Option<detail::option_range_value_t<Rng>> first_ok(Rng&& rng) {
+    for (auto&& o : rng) {
+        if (o.is_some()) {
+            return Option<detail::option_range_value_t<Rng>>(std::in_place,
+                                                              std::forward<decltype(o)>(o).unwrap_unchecked());
+        }
+    }
+    return None;
+}
+
+// --- from bool ----------------------------------------------------------------------------------
+
+/**
+ * @brief `Some(f())` if `cond` holds, otherwise `None`: Rust's `bool::then`.
+ *
+ * @code
+ * Option<Level> level = result::then(args.verbose, [] { return Level::Debug; });
+ * @endcode
+ *
+ * @param cond the condition.
+ * @param f called only when `cond` is true; a `void` `f` gives `Option<Unit>`.
+ * @return `Some` of what `f` returns, or `None`.
+ */
+template <class Fn>
+    requires std::is_invocable_v<Fn>
+[[nodiscard]] constexpr auto then(bool cond, Fn&& f) {
+    using U = std::invoke_result_t<Fn>;
+    using R = Option<std::conditional_t<std::is_void_v<U>, Unit,
+                                        std::conditional_t<std::is_lvalue_reference_v<U>, U, std::remove_cvref_t<U>>>>;
+    if (!cond) {
+        return R();
+    }
+    if constexpr (std::is_void_v<U>) {
+        std::invoke(std::forward<Fn>(f));
+        return R(std::in_place);
+    } else {
+        return R(std::in_place, std::invoke(std::forward<Fn>(f)));
+    }
+}
+
+/**
+ * @brief `Some(value)` if `cond` holds, otherwise `None`: Rust's `bool::then_some`.
+ *
+ * `value` is evaluated either way, as in Rust; use `then` to compute it only when needed.
+ *
+ * @param cond the condition.
+ * @param value the value, copied or moved in.
+ * @return `Some(value)` or `None`.
+ */
+template <class X>
+[[nodiscard]] constexpr Option<std::unwrap_ref_decay_t<X>> then_some(bool cond, X&& value) noexcept(
+    std::is_nothrow_constructible_v<std::unwrap_ref_decay_t<X>, X&&>) {
+    if (!cond) {
+        return None;
+    }
+    return Some(std::forward<X>(value));
 }
 
 // --- the ? operator -----------------------------------------------------------------------------

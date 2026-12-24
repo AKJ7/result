@@ -102,6 +102,58 @@ which converts to a `Result` or (C++23) a `std::expected`.
 - C APIs: `result::from_errno(ret)`, `result::from_errno_void(ret)`, `result::from_errc(...)`.
 - `std::optional`: `result::ok_or(opt, e)`, `result::ok_or_else(opt, f)` (Rust's
   `Option::ok_or`).
+- `std::error_code` out-parameters, as in `<filesystem>`: `result::with_ec([&](auto& ec) { ... })`
+  returns `Err(ec)` if the function set it, otherwise `Ok` with what it returned.
+
+### Combinators that replace a hand-written lambda
+
+Each removes a lambda that chains otherwise spell out by hand. They follow `Result`'s rules for
+value categories, `constexpr` and `noexcept`, and convert errors the way `RESULT_TRY` does.
+
+| C++ | What it does |
+| --- | --- |
+| `r.and_also(f)` | `inspect` whose callback can fail: on `Ok(v)`, `f(v)` returns a `Result`; its error is returned, otherwise `Ok(v)` unchanged. Also on `Option` (`f` returns an `Option` or a `bool`) |
+| `r.ensure(pred, make_err)` | `Option::filter` for `Result`: an `Ok` whose value fails `pred` becomes `Err(make_err(v))`, `Err(make_err())` or a ready-made `Err(make_err)`. `make_err` may return `fail(...)` |
+| `r.recover(f)` | every error becomes `f(e)` or `f()`, which returns a `T` (always recovers) or a `Result<T, E>` (may fail again); the chain goes on |
+| `r.recover_if(pred, f)` | the same for the errors that match `pred`; the others pass on untouched, the same object |
+| `r.recover<X>(f)` | for `Result<T, Error>`: the errors converted from an `X` (`e.is<X>()`); `f` gets the original `const X&` |
+| `r.err_into<E2>()`, `result::err_into<E2>` | `map_err(Into::into)`, with `RESULT_TRY`'s conversion; the function object works with `std::expected::transform_error` |
+| `r.merge()` | the value from either side of a `Result<T, T>` (nightly Rust's `into_ok_or_err`) |
+| `r.and_then_some(f, make_err)` | chain a lookup that returns an `Option` or a `std::optional`: `Some(u)` becomes `Ok(u)`, `None` becomes an `Err` from `make_err`, as for `ensure` |
+| `result::try_transform<C>(rng, f)`, `result::try_transform_all<C>(rng, f)` | `collect` (or `collect_all`) over `rng` mapped with `f` |
+| `rng \| result::try_map(f)` | `std::views::transform`, for pipes that end in `collect_to` or `collect_all_to` |
+| `result::first_ok(rng)` | the first `Ok` of a range, read lazily, or `Err` with every error in order; for `Option`s, the first `Some` |
+| `result::then(cond, f)`, `result::then_some(cond, v)` | Rust's `bool::then` and `bool::then_some`, in `<result/option.hpp>` |
+
+### Releases that can fail: `<result/bracket.hpp>`
+
+A destructor can't report an error, so RAII loses the failure of a release that is part of the
+work: closing a file you wrote, `fsync`, committing a transaction. (For releases that can't fail,
+a destructor stays the right answer.)
+
+- `result::bracket(acquire, use, release)` (Haskell's `bracket`; also known as `with_resource`):
+  `release` always runs once `acquire` succeeded, even when `use` throws. `use`'s error wins over
+  `release`'s; a `result::Error` keeps the release error as a note (`Error::with_note`), and a
+  fourth argument, `merge(use_error, release_error)`, combines them for other error types.
+- `result::finally(f)`: a scope guard whose release returns a `Result`. `dismiss()` cancels it;
+  `std::move(guard).release()` runs it now and returns the result. An error from the destructor
+  goes to `result::set_release_error_handler`'s handler (dropped by default).
+- `result::merge_errors(main, released)`: the same rule for code that releases by hand.
+
+### Deferred work: `<result/lazy.hpp>`
+
+`result::lazy(f)` wraps a callable without running it. `map`, `map_err`, `and_then`, `or_else`,
+`inspect` and `inspect_err` return a new step, and `run()` runs it: `lazy(f).map(g).run()` is
+`f().map(g)`. On top of that:
+
+- `step.retry({.attempts = 3, .when = pred, .backoff = result::exponential(250ms), .on_retry = log})`
+  runs again while it fails with an error worth retrying. The library never sleeps on its own:
+  `result::exponential` and `result::fixed` are backoffs that do.
+- `step.memoize()` keeps the first `Ok` and runs again after an `Err` (Rust's unstable
+  `OnceCell::get_or_try_init`); `get()` returns `Result<const T&, E>`. `memoize_sync()` is the
+  same for several threads, `memoize_errors()` keeps an `Err` too.
+- `result::AnyLazy<R>` erases the step's type, for containers.
+- `result::first_ok(step1, step2, ...)` runs fallbacks in turn, like `first_ok(range)`.
 
 ## `Option`
 

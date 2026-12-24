@@ -226,9 +226,24 @@ concept weakly_equality_comparable = requires(const A& a, const B& b) {
     { a == b } -> std::convertible_to<bool>;
 };
 
-/** @brief The `<=>` category of two payloads, `std::strong_ordering` for two `void`s. */
+/** @brief Whether two payloads can be ordered with `<=>`. */
 template <class A, class B>
-struct payload_ordering {
+concept payloads_ordered = (std::is_void_v<A> && std::is_void_v<B>) ||
+                           (!std::is_void_v<A> && !std::is_void_v<B> &&
+                            std::three_way_comparable_with<std::remove_reference_t<A>, std::remove_reference_t<B>>);
+
+/**
+ * @brief The `<=>` category of two payloads, `std::strong_ordering` for two `void`s.
+ *
+ * It has no `type` for payloads that can't be ordered, so `operator<=>`'s return type fails
+ * softly for them even on compilers that substitute it before checking the constraints (Clang 20
+ * and older); `std::compare_three_way_result_t` alone is a hard error there with libstdc++ 14.
+ */
+template <class A, class B>
+struct payload_ordering {};
+template <class A, class B>
+    requires(!std::is_void_v<A> && !std::is_void_v<B> && payloads_ordered<A, B>)
+struct payload_ordering<A, B> {
     using type = std::compare_three_way_result_t<std::remove_reference_t<A>, std::remove_reference_t<B>>;
 };
 template <>
@@ -236,18 +251,131 @@ struct payload_ordering<void, void> {
     using type = std::strong_ordering;
 };
 
-/** @brief Whether two payloads can be ordered with `<=>`. */
-template <class A, class B>
-concept payloads_ordered = (std::is_void_v<A> && std::is_void_v<B>) ||
-                           (!std::is_void_v<A> && !std::is_void_v<B> &&
-                            std::three_way_comparable_with<std::remove_reference_t<A>, std::remove_reference_t<B>>);
-
 /** @brief Whether two payloads can be compared with `==`. */
 template <class A, class B>
 concept payloads_equal_comparable =
     (std::is_void_v<A> && std::is_void_v<B>) ||
     (!std::is_void_v<A> && !std::is_void_v<B> &&
      weakly_equality_comparable<std::remove_reference_t<A>, std::remove_reference_t<B>>);
+
+/**
+ * @brief An `Err` tag that refers to `error` instead of holding a copy, so a `Result` can be built
+ * from it in place, converting through `error_from` like `?` does. Use it within one expression.
+ */
+template <class G>
+[[nodiscard]] constexpr ErrTag<G&&> err_ref(G&& error) noexcept {
+    return ErrTag<G&&>{std::forward<G>(error)};
+}
+
+/** @brief The payload `T` accessed as `Self`, or `void` for a `void` payload. */
+template <class Self, class T>
+struct payload_arg {
+    using type = forward_like_t<Self, T>;
+};
+template <class Self>
+struct payload_arg<Self, void> {
+    using type = void;
+};
+/** @copydoc payload_arg */
+template <class Self, class T>
+using payload_arg_t = typename payload_arg<Self, T>::type;
+
+/**
+ * @brief How `and_also`, `ensure` and `and_then_some` look at a `Result` accessed as `Self`: as a
+ * non-`const` lvalue only when it is one, otherwise as a `const` lvalue, so a check never moves the
+ * payload.
+ */
+template <class Self>
+using look_t = std::conditional_t<std::is_lvalue_reference_v<Self> && !std::is_const_v<std::remove_reference_t<Self>>,
+                                  std::remove_reference_t<Self>&, const std::remove_reference_t<Self>&>;
+
+/** @brief `x` itself, or the error an `ErrTag` holds, so an error maker may return `fail(...)` or `Err(e)`. */
+///@{
+template <class X>
+[[nodiscard]] constexpr X&& untag(X&& x) noexcept {
+    return std::forward<X>(x);
+}
+template <class G>
+[[nodiscard]] constexpr G&& untag(ErrTag<G>&& tag) noexcept {
+    return std::forward<G>(tag.value);
+}
+template <class G>
+[[nodiscard]] constexpr G& untag(ErrTag<G>& tag) noexcept {
+    return tag.value;
+}
+template <class G>
+[[nodiscard]] constexpr const G& untag(const ErrTag<G>& tag) noexcept {
+    return tag.value;
+}
+///@}
+
+/**
+ * @brief What an error maker passed to `ensure` or `and_then_some` makes, given the value as
+ * `Arg` (`void` for none): `make(value)`, `make()`, or `make` itself when it isn't a function.
+ */
+template <class Make, class Arg>
+[[nodiscard]] consteval auto made_error_probe() noexcept {
+    if constexpr (!std::is_void_v<Arg>) {
+        if constexpr (std::is_invocable_v<Make, Arg>) {
+            return std::type_identity<std::invoke_result_t<Make, Arg>>{};
+        } else {
+            return made_error_probe<Make, void>();
+        }
+    } else if constexpr (std::is_invocable_v<Make>) {
+        return std::type_identity<std::invoke_result_t<Make>>{};
+    } else {
+        return std::type_identity<Make&&>{};
+    }
+}
+/** @copydoc made_error_probe */
+template <class Make, class Arg>
+using made_error_t = typename decltype(made_error_probe<Make, Arg>())::type;
+
+/** @brief The error a maker gives, without an `ErrTag` around it: what `E` is built from. */
+template <class Make, class Arg>
+using made_error_arg_t = decltype(untag(std::declval<made_error_t<Make, Arg>>()));
+
+/** @brief Calls an error maker (see `made_error_t`) and builds an `Err` of a `R` from what it makes. */
+template <class R, class Make, class... Value>
+[[nodiscard]] constexpr R make_error_result(Make&& make, Value&&... value) {
+    if constexpr (sizeof...(Value) == 1 && std::is_invocable_v<Make, Value&&...>) {
+        return R(err_ref(untag(std::invoke(std::forward<Make>(make), std::forward<Value>(value)...))));
+    } else if constexpr (std::is_invocable_v<Make>) {
+        return R(err_ref(untag(std::invoke(std::forward<Make>(make)))));
+    } else {
+        return R(err_ref(untag(std::forward<Make>(make))));
+    }
+}
+
+/** @brief Satisfied by error types that remember what they were converted from: `result::Error` and `BasicError<Kind>`. */
+template <class E, class X>
+concept downcastable_error = requires(const E& e) {
+    { e.template is<X>() } -> std::convertible_to<bool>;
+    { e.template downcast<X>() } -> std::convertible_to<const X*>;
+};
+
+/** @brief Converts `g` into an `E2` as `?` does: directly, or through `error_from`. */
+template <class E2, class G>
+[[nodiscard]] constexpr E2 convert_error(G&& g) noexcept(nothrow_error_constructible<E2, G&&>()) {
+    if constexpr (std::is_constructible_v<E2, G&&>) {
+        return E2(std::forward<G>(g));
+    } else {
+        return error_from<E2, std::remove_cvref_t<G>>::convert(std::forward<G>(g));
+    }
+}
+
+/** @brief The function object `result::err_into<E2>` is. */
+template <class E2>
+struct ErrInto {
+    static_assert(!std::is_reference_v<E2> && !std::is_void_v<E2>, "err_into: the new error type must be a value type");
+
+    /** @brief `g` converted into an `E2`, as `?` converts it. */
+    template <class G>
+        requires error_convertible<E2, G&&>
+    [[nodiscard]] constexpr E2 operator()(G&& g) const noexcept(nothrow_error_constructible<E2, G&&>()) {
+        return convert_error<E2>(std::forward<G>(g));
+    }
+};
 
 } // namespace detail
 
@@ -619,8 +747,8 @@ public:
      * `Result` is never left empty; otherwise assign `Ok(...)`.
      *
      * @code
-     * Result<std::string_view, int> r = Err(1);
-     * r.emplace("ready");                      // now Ok("ready")
+     * Result<int, std::string> r = Err(std::string("unset"));
+     * r.emplace(42);                           // now Ok(42)
      * @endcode
      *
      * @param args the value's constructor arguments; one lvalue for a reference, which rebinds it.
@@ -1680,6 +1808,284 @@ public:
     }
     ///@}
 
+    // --- combinators beyond Rust's ----------------------------------------------------------------
+
+    /**
+     * @brief Runs a check that can fail on the `Ok` value, and keeps the value: `inspect` whose
+     * callback can fail.
+     *
+     * On `Ok(v)`, calls `f(v)`. If that returns an `Err`, its error is returned, converted to `E`
+     * the way `RESULT_TRY` converts it; otherwise this `Result` is returned unchanged. On an `Err`,
+     * `f` isn't called.
+     *
+     * @code
+     * auto cfg = parse(text).and_also(validate);   // validate(const Config&) -> Result<void, Error>
+     * @endcode
+     *
+     * @param f called with the value (`T&` on a non-`const` lvalue, otherwise `const T&`; nothing
+     * for `void`), only for an `Ok`. It returns a `Result<U, G>`; its value is dropped.
+     * @return a copy of this `Result` (from an lvalue) or this `Result` moved (from an rvalue), or
+     * `f`'s error.
+     */
+    ///@{
+    template <class Fn>
+        requires detail::invocable_payload<Fn, Result&, T> && std::is_copy_constructible_v<Result>
+    [[nodiscard]] constexpr Result and_also(Fn&& f) & {
+        return and_also_impl(*this, std::forward<Fn>(f));
+    }
+    template <class Fn>
+        requires detail::invocable_payload<Fn, const Result&, T> && std::is_copy_constructible_v<Result>
+    [[nodiscard]] constexpr Result and_also(Fn&& f) const& {
+        return and_also_impl(*this, std::forward<Fn>(f));
+    }
+    template <class Fn>
+        requires detail::invocable_payload<Fn, const Result&, T>
+    [[nodiscard]] constexpr Result and_also(Fn&& f) && {
+        return and_also_impl(std::move(*this), std::forward<Fn>(f));
+    }
+    template <class Fn>
+        requires detail::invocable_payload<Fn, const Result&, T> && std::is_copy_constructible_v<Result>
+    [[nodiscard]] constexpr Result and_also(Fn&& f) const&& {
+        return and_also_impl(*this, std::forward<Fn>(f));
+    }
+    ///@}
+
+    /**
+     * @brief Turns an `Ok` into an `Err` when its value fails a check: `Option::filter` for
+     * `Result`, with the error you give. The name and meaning match `RESULT_ENSURE`.
+     *
+     * @code
+     * auto cfg = parse(text).ensure([](const Config& c) { return c.port != 0; },
+     *                               [] { return fail("port must be set"); });
+     * auto n = parse_int(s).ensure([](int x) { return x >= 0; }, Errc::negative);
+     * @endcode
+     *
+     * @param pred called with the value (`T&` on a non-`const` lvalue, otherwise `const T&`;
+     * nothing for `void`), only for an `Ok`; returns `bool`.
+     * @param make_err the error for a failed check: a function called as `make_err(value)` or
+     * `make_err()` only then, or a ready-made error. It may return `Err(e)` or `fail(...)`. The
+     * error converts to `E` as `RESULT_TRY` converts it.
+     * @return a copy of this `Result` (from an lvalue) or this `Result` moved (from an rvalue), or
+     * the new error.
+     */
+    ///@{
+    template <class Pred, class Make>
+        requires detail::invocable_payload<Pred, Result&, T> && std::is_copy_constructible_v<Result>
+    [[nodiscard]] constexpr Result ensure(Pred&& pred, Make&& make_err) & {
+        return ensure_impl(*this, std::forward<Pred>(pred), std::forward<Make>(make_err));
+    }
+    template <class Pred, class Make>
+        requires detail::invocable_payload<Pred, const Result&, T> && std::is_copy_constructible_v<Result>
+    [[nodiscard]] constexpr Result ensure(Pred&& pred, Make&& make_err) const& {
+        return ensure_impl(*this, std::forward<Pred>(pred), std::forward<Make>(make_err));
+    }
+    template <class Pred, class Make>
+        requires detail::invocable_payload<Pred, const Result&, T>
+    [[nodiscard]] constexpr Result ensure(Pred&& pred, Make&& make_err) && {
+        return ensure_impl(std::move(*this), std::forward<Pred>(pred), std::forward<Make>(make_err));
+    }
+    template <class Pred, class Make>
+        requires detail::invocable_payload<Pred, const Result&, T> && std::is_copy_constructible_v<Result>
+    [[nodiscard]] constexpr Result ensure(Pred&& pred, Make&& make_err) const&& {
+        return ensure_impl(*this, std::forward<Pred>(pred), std::forward<Make>(make_err));
+    }
+    ///@}
+
+    /**
+     * @brief Handles every error: `f(error)` or `f()` turns it into a value, or into another
+     * `Result`.
+     *
+     * Unlike `unwrap_or_else`, it returns a `Result`, so the chain goes on
+     * (`.recover(f).and_then(g)`); unlike `or_else`, `f` may return a plain `T`.
+     *
+     * @param f called with the error (as this `Result` is accessed) or with nothing, only for an
+     * `Err`. Returning a `T` (`void` for `Result<void, E>`) always recovers; returning a
+     * `Result<T, E>` may fail again.
+     * @return `Ok(value)`, or what `f` gives.
+     */
+    ///@{
+    template <class Fn>
+    [[nodiscard]] constexpr Result recover(Fn&& f) &
+        requires std::is_copy_constructible_v<Result>
+    {
+        return recover_impl(*this, always_true{}, std::forward<Fn>(f));
+    }
+    template <class Fn>
+    [[nodiscard]] constexpr Result recover(Fn&& f) const&
+        requires std::is_copy_constructible_v<Result>
+    {
+        return recover_impl(*this, always_true{}, std::forward<Fn>(f));
+    }
+    template <class Fn>
+    [[nodiscard]] constexpr Result recover(Fn&& f) && {
+        return recover_impl(std::move(*this), always_true{}, std::forward<Fn>(f));
+    }
+    ///@}
+
+    /**
+     * @brief Handles the errors that match `pred`, and passes the others on untouched: the same
+     * error object, with nothing copied or lost.
+     *
+     * @code
+     * auto cfg = load(path).recover_if([](const IoError& e) { return e.code == ENOENT; },
+     *                                  [] { return default_config(); });
+     * @endcode
+     *
+     * @param pred called with a `const` reference to the error; returns `bool`.
+     * @param f called as for `recover`, only for an error that matches.
+     * @return `Ok(value)`, what `f` gives, or the unmatched error.
+     */
+    ///@{
+    template <class Pred, class Fn>
+        requires std::is_invocable_v<Pred, detail::as_ref_t<E>> && std::is_copy_constructible_v<Result>
+    [[nodiscard]] constexpr Result recover_if(Pred&& pred, Fn&& f) & {
+        return recover_impl(*this, std::forward<Pred>(pred), std::forward<Fn>(f));
+    }
+    template <class Pred, class Fn>
+        requires std::is_invocable_v<Pred, detail::as_ref_t<E>> && std::is_copy_constructible_v<Result>
+    [[nodiscard]] constexpr Result recover_if(Pred&& pred, Fn&& f) const& {
+        return recover_impl(*this, std::forward<Pred>(pred), std::forward<Fn>(f));
+    }
+    template <class Pred, class Fn>
+        requires std::is_invocable_v<Pred, detail::as_ref_t<E>>
+    [[nodiscard]] constexpr Result recover_if(Pred&& pred, Fn&& f) && {
+        return recover_impl(std::move(*this), std::forward<Pred>(pred), std::forward<Fn>(f));
+    }
+    ///@}
+
+    /**
+     * @brief Handles the errors converted from an `X`, for `Result<T, Error>` (or
+     * `BasicError<Kind>`): `recover_if` with `e.is<X>()` as the predicate.
+     *
+     * @code
+     * auto cfg = load(path).recover<NotFound>([] { return default_config(); });
+     * @endcode
+     *
+     * @tparam X the original error type to handle (see `Error::downcast`).
+     * @param f called with the original `const X&`, or with nothing; returns a `T` or a
+     * `Result<T, E>`.
+     * @return `Ok(value)`, what `f` gives, or the unmatched error.
+     */
+    ///@{
+    template <class X, class Fn>
+    [[nodiscard]] constexpr Result recover(Fn&& f) &
+        requires std::is_copy_constructible_v<Result>
+    {
+        return recover_type_impl<X>(*this, std::forward<Fn>(f));
+    }
+    template <class X, class Fn>
+    [[nodiscard]] constexpr Result recover(Fn&& f) const&
+        requires std::is_copy_constructible_v<Result>
+    {
+        return recover_type_impl<X>(*this, std::forward<Fn>(f));
+    }
+    template <class X, class Fn>
+    [[nodiscard]] constexpr Result recover(Fn&& f) && {
+        return recover_type_impl<X>(std::move(*this), std::forward<Fn>(f));
+    }
+    ///@}
+
+    /**
+     * @brief Converts the error into an `E2` the way `RESULT_TRY` converts it: Rust's
+     * `map_err(Into::into)`.
+     *
+     * @code
+     * Result<Config, Error> c = parse(text).err_into<Error>();
+     * @endcode
+     *
+     * @tparam E2 the new error type: built from `E` directly or through `error_from`, implicitly.
+     * @return `Result<T, E2>`.
+     */
+    ///@{
+    template <class E2>
+    [[nodiscard]] constexpr Result<T, E2> err_into() const& noexcept(
+        detail::nothrow_from_payload<T, const Result&, T>() &&
+        detail::nothrow_error_constructible<E2, detail::forward_like_t<const Result&, E>>()) {
+        return err_into_impl<E2>(*this);
+    }
+    template <class E2>
+    [[nodiscard]] constexpr Result<T, E2> err_into() && noexcept(
+        detail::nothrow_from_payload<T, Result&&, T>() &&
+        detail::nothrow_error_constructible<E2, detail::forward_like_t<Result&&, E>>()) {
+        return err_into_impl<E2>(std::move(*this));
+    }
+    ///@}
+
+    /**
+     * @brief The value from either side of a `Result<T, T>`: the `Ok` value or the `Err` value.
+     *
+     * @code
+     * Result<std::size_t, std::size_t> pos = find_slot(v, key);   // Ok(found) or Err(insertion point)
+     * std::size_t i = std::move(pos).merge();
+     * @endcode
+     *
+     * @return the payload: a reference into this `Result` for an lvalue, moved out of an rvalue.
+     */
+    ///@{
+    constexpr detail::extract_t<Result&, T> merge() & noexcept {
+        static_assert(std::is_same_v<T, E>, "merge: needs a Result<T, T>, whose value and error types are the same");
+        return is_ok() ? value_of(*this) : error_of(*this);
+    }
+    constexpr detail::extract_t<const Result&, T> merge() const& noexcept {
+        static_assert(std::is_same_v<T, E>, "merge: needs a Result<T, T>, whose value and error types are the same");
+        return is_ok() ? value_of(*this) : error_of(*this);
+    }
+    constexpr detail::extract_t<Result&&, T> merge() && noexcept(detail::nothrow_from_payload<T, Result&&, T>()) {
+        static_assert(std::is_same_v<T, E>, "merge: needs a Result<T, T>, whose value and error types are the same");
+        if (is_ok()) {
+            return value_of(std::move(*this));
+        }
+        return error_of(std::move(*this));
+    }
+    constexpr detail::extract_t<const Result&&, T> merge() const&& noexcept(
+        detail::nothrow_from_payload<T, const Result&&, T>()) {
+        static_assert(std::is_same_v<T, E>, "merge: needs a Result<T, T>, whose value and error types are the same");
+        if (is_ok()) {
+            return value_of(std::move(*this));
+        }
+        return error_of(std::move(*this));
+    }
+    ///@}
+
+    /**
+     * @brief Chains a function that returns an optional: `Some(u)` becomes `Ok(u)`, `None` an
+     * `Err` you give.
+     *
+     * @code
+     * Result<User, Error> u = parse_id(s).and_then_some([&](int id) { return users.find(id); },
+     *                                                   [](int id) { return fail("no user {}", id); });
+     * @endcode
+     *
+     * @param f called with the value (`T&` on a non-`const` lvalue, otherwise `const T&`; nothing
+     * for `void`), only for an `Ok`. It returns a `result::Option<U>` or a `std::optional<U>`.
+     * @param make_err the error for `None`, as for `ensure`: `make_err(value)`, `make_err()`, or a
+     * ready-made error.
+     * @return `Result<U, E>` (the value is copied out of an `Option<U&>`): `Ok(u)`, the error for
+     * `None`, or this `Err`.
+     */
+    ///@{
+    template <class Fn, class Make>
+        requires detail::invocable_payload<Fn, Result&, T>
+    [[nodiscard]] constexpr auto and_then_some(Fn&& f, Make&& make_err) & {
+        return and_then_some_impl(*this, std::forward<Fn>(f), std::forward<Make>(make_err));
+    }
+    template <class Fn, class Make>
+        requires detail::invocable_payload<Fn, const Result&, T>
+    [[nodiscard]] constexpr auto and_then_some(Fn&& f, Make&& make_err) const& {
+        return and_then_some_impl(*this, std::forward<Fn>(f), std::forward<Make>(make_err));
+    }
+    template <class Fn, class Make>
+        requires detail::invocable_payload<Fn, const Result&, T>
+    [[nodiscard]] constexpr auto and_then_some(Fn&& f, Make&& make_err) && {
+        return and_then_some_impl(std::move(*this), std::forward<Fn>(f), std::forward<Make>(make_err));
+    }
+    template <class Fn, class Make>
+        requires detail::invocable_payload<Fn, const Result&, T>
+    [[nodiscard]] constexpr auto and_then_some(Fn&& f, Make&& make_err) const&& {
+        return and_then_some_impl(std::move(*this), std::forward<Fn>(f), std::forward<Make>(make_err));
+    }
+    ///@}
+
     // --- iterating ------------------------------------------------------------------------------
 
     /**
@@ -2496,6 +2902,155 @@ private:
         }
     }
 
+    /** @brief The predicate of `recover`: every error matches. */
+    struct always_true {
+        template <class X>
+        constexpr bool operator()(const X&) const noexcept {
+            return true;
+        }
+    };
+
+    template <class Self, class Fn>
+    static constexpr Result and_also_impl(Self&& self, Fn&& f) {
+        using Look = detail::look_t<Self&&>;
+        using X = std::remove_cvref_t<detail::invoke_payload_t<Fn, Look, T>>;
+        static_assert(detail::result_type<X>,
+                      "and_also: the function must return a Result (Result<void, E> for a check); use inspect for "
+                      "one that can't fail");
+        if constexpr (detail::result_type<X>) {
+            using G = typename X::error_type;
+            static_assert(detail::error_convertible<E, detail::forward_like_t<X&&, G>>,
+                          "and_also: the function's error type must convert to this Result's error type, as "
+                          "RESULT_TRY converts it");
+            if (self.is_ok()) [[likely]] {
+                X check = call_with_value(static_cast<Look>(self), std::forward<Fn>(f));
+                if (check.is_err()) {
+                    return Result(detail::err_ref(std::move(check).unwrap_err_unchecked()));
+                }
+            }
+            return Result(std::forward<Self>(self));
+        }
+    }
+
+    template <class Self, class Pred, class Make>
+    static constexpr Result ensure_impl(Self&& self, Pred&& pred, Make&& make_err) {
+        using Look = detail::look_t<Self&&>;
+        static_assert(std::is_convertible_v<detail::invoke_payload_t<Pred, Look, T>, bool>,
+                      "ensure: the predicate must return bool");
+        using Arg = detail::payload_arg_t<Look, T>;
+        static_assert(detail::error_convertible<E, detail::made_error_arg_t<Make, Arg>>,
+                      "ensure: the error (or what the error function returns) must convert to this Result's error "
+                      "type, as RESULT_TRY converts it");
+        if (self.is_ok() && !static_cast<bool>(call_with_value(static_cast<Look>(self), std::forward<Pred>(pred))))
+            [[unlikely]] {
+            if constexpr (std::is_void_v<T>) {
+                return detail::make_error_result<Result>(std::forward<Make>(make_err));
+            } else {
+                return detail::make_error_result<Result>(std::forward<Make>(make_err),
+                                                         value_of(static_cast<Look>(self)));
+            }
+        }
+        return Result(std::forward<Self>(self));
+    }
+
+    template <class Self, class Pred, class Fn>
+    static constexpr Result recover_impl(Self&& self, Pred&& pred, Fn&& f) {
+        using Error = detail::forward_like_t<Self&&, E>;
+        constexpr bool with_error = std::is_invocable_v<Fn, Error>;
+        static_assert(with_error || std::is_invocable_v<Fn>,
+                      "recover: the function must accept the error, or nothing");
+        if (self.is_ok() || !static_cast<bool>(std::invoke(std::forward<Pred>(pred), std::as_const(error_of(self))))) {
+            return Result(std::forward<Self>(self));
+        }
+        auto call = [&]() -> decltype(auto) {
+            if constexpr (with_error) {
+                return std::invoke(std::forward<Fn>(f), error_of(std::forward<Self>(self)));
+            } else {
+                return std::invoke(std::forward<Fn>(f));
+            }
+        };
+        using X = decltype(call());
+        if constexpr (detail::result_type<X>) {
+            static_assert(std::is_same_v<std::remove_cvref_t<X>, Result>,
+                          "recover: a function that returns a Result must return this Result's type, Result<T, E>");
+            return Result(call());
+        } else if constexpr (std::is_void_v<T>) {
+            static_assert(std::is_void_v<X>, "recover: for a Result<void, E>, the function must return void or a Result");
+            call();
+            return Result(in_place_ok);
+        } else {
+            static_assert(detail::payload_constructible<T, X>,
+                          "recover: the function must return the value type T, or a Result<T, E>");
+            return Result(in_place_ok, call());
+        }
+    }
+
+    template <class X, class Self, class Fn>
+    static constexpr Result recover_type_impl(Self&& self, Fn&& f) {
+        static_assert(detail::downcastable_error<std::remove_cvref_t<E>, X>,
+                      "recover<X>: needs a Result<T, Error> (or BasicError<Kind>); use recover_if for other error "
+                      "types");
+        if constexpr (detail::downcastable_error<std::remove_cvref_t<E>, X>) {
+            constexpr bool with_original = std::is_invocable_v<Fn, const X&>;
+            static_assert(with_original || std::is_invocable_v<Fn>,
+                          "recover<X>: the function must accept a const X&, or nothing");
+            return recover_impl(
+                std::forward<Self>(self), [](const auto& e) { return static_cast<bool>(e.template is<X>()); },
+                [&f](const auto& e) -> decltype(auto) {
+                    if constexpr (with_original) {
+                        return std::invoke(std::forward<Fn>(f), *e.template downcast<X>());
+                    } else {
+                        return std::invoke(std::forward<Fn>(f));
+                    }
+                });
+        }
+    }
+
+    template <class E2, class Self>
+    static constexpr Result<T, E2> err_into_impl(Self&& self) {
+        static_assert(detail::error_convertible<E2, detail::forward_like_t<Self&&, E>>,
+                      "err_into: the error must convert to the new error type, as RESULT_TRY converts it (directly or "
+                      "through result::error_from)");
+        using R = Result<T, E2>;
+        if (self.is_ok()) {
+            if constexpr (std::is_void_v<T>) {
+                return R(in_place_ok);
+            } else {
+                return R(in_place_ok, value_of(std::forward<Self>(self)));
+            }
+        }
+        return R(detail::err_ref(error_of(std::forward<Self>(self))));
+    }
+
+    template <class Self, class Fn, class Make>
+    static constexpr auto and_then_some_impl(Self&& self, Fn&& f, Make&& make_err) {
+        using Look = detail::look_t<Self&&>;
+        using O = std::remove_cvref_t<detail::invoke_payload_t<Fn, Look, T>>;
+        static_assert(detail::option_type<O> || detail::is_optional_v<O>,
+                      "and_then_some: the function must return a result::Option or a std::optional; use and_then for "
+                      "a function that returns a Result");
+        if constexpr (detail::option_type<O> || detail::is_optional_v<O>) {
+            using U = std::remove_cvref_t<typename O::value_type>;
+            using R = Result<U, E>;
+            using Arg = detail::payload_arg_t<Look, T>;
+            static_assert(detail::error_convertible<E, detail::made_error_arg_t<Make, Arg>>,
+                          "and_then_some: the error (or what the error function returns) must convert to this "
+                          "Result's error type, as RESULT_TRY converts it");
+            if (!self.is_ok()) {
+                return R(in_place_err, error_of(std::forward<Self>(self)));
+            }
+            O found = call_with_value(static_cast<Look>(self), std::forward<Fn>(f));
+            if (found.has_value()) {
+                return R(in_place_ok, *std::move(found));
+            }
+            if constexpr (std::is_void_v<T>) {
+                return detail::make_error_result<R>(std::forward<Make>(make_err));
+            } else {
+                return detail::make_error_result<R>(std::forward<Make>(make_err), value_of(static_cast<Look>(self)));
+            }
+        }
+    }
+
     template <class Self, class Fn>
     static constexpr auto context_impl(Self&& self, Fn&& message) {
         using Traits = detail::context_traits<std::remove_cvref_t<E>>;
@@ -2554,6 +3109,17 @@ private:
 };
 
 // --- free functions -----------------------------------------------------------------------------
+
+/**
+ * @brief A function object that converts an error into an `E2` as `RESULT_TRY` does: for
+ * `map_err`, and for `std::expected`'s `transform_error`.
+ *
+ * @code
+ * auto e = std::expected<int, std::errc>(...).transform_error(result::err_into<Error>);
+ * @endcode
+ */
+template <class E2>
+inline constexpr detail::ErrInto<E2> err_into{};
 
 /**
  * @brief Turns a `std::optional<Result<T, E>>` into a `Result<std::optional<T>, E>`; the inverse of

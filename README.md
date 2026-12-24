@@ -45,6 +45,17 @@ int port = parse_port(arg)
   prints the whole chain. Examples: `errors`, `exit_codes`.
 - **Every error at once.** `result::collect_all` and `result::zip_all` keep every error instead of
   the first, for validation, and `Error::join` merges them. Example: `validate`.
+- **Fewer lambdas in chains.** `r.and_also(validate)`, `r.ensure(pred, err)`,
+  `r.recover<NotFound>(f)`, `r.err_into<Error>()`, `r.and_then_some(lookup, err)`,
+  `result::first_ok(candidates)`, `result::try_transform<C>(range, f)`, and
+  `result::with_ec(f)` for `<filesystem>`'s `std::error_code&` out-parameters. Example:
+  `combinators`.
+- **Releases that can fail.** `result::bracket(acquire, use, release)` always releases and reports
+  a failed release (a `close` that hits a full disk) without hiding the error of the work;
+  `result::finally(f)` is a scope guard whose release returns a `Result`. Example: `write_file`.
+- **Deferred work.** `result::lazy(f)` composes a step without running it, then `retry`s it with a
+  backoff, or `memoize`s it so it runs once (and again after an error), also across threads.
+  Example: `retry`.
 - **`main` and exit codes.** `RESULT_MAIN(run)` exits like Rust's `main`. `BasicError<Kind>` gives
   errors a kind (the innermost one wins), and `exit_code_of(kind)` or a `result::termination<E>`
   specialization turns it into the exit status. Example: `exit_codes`.
@@ -67,8 +78,8 @@ int port = parse_port(arg)
 result = "^1"
 ```
 
-- Include `<result/result.hpp>`, and `<result/option.hpp>`, `<result/error.hpp>` or
-  `<result/coro.hpp>` for those parts. Make values with `Ok(x)`, `Ok()` (for `Result<void, E>`)
+- Include `<result/result.hpp>`, and `<result/option.hpp>`, `<result/error.hpp>`,
+  `<result/coro.hpp>`, `<result/bracket.hpp>` or `<result/lazy.hpp>` for those parts. Make values with `Ok(x)`, `Ok()` (for `Result<void, E>`)
   and `Err(e)`. A bare value doesn't convert, so `Result<int, int>` is never ambiguous.
 - Rust's names are kept. Only `and`, `or` and `xor` are renamed, to `and_`, `or_` and `xor_`,
   because they are C++ keywords.
@@ -98,7 +109,8 @@ result = "^1"
   Studio project.
 - **Lifetimes:** Clang's `-Wdangling` warns when a reference into a temporary outlives it, as in
   `std::string_view m = make_error().message();`.
-- **Modules:** `modules/result.cppm` is the library as `import result;`. Add it to your build as
+- **Modules:** `modules/result.cppm` is the library as `import result;` (GCC 15 or Clang 20 and
+  newer; GCC 14's experimental module support can't build it). Add it to your build as
   a module interface unit (with cx, copy it into your package's `src/`), and include
   `<result/macros.hpp>` after the import for the macros (and `<coroutine>` before it for
   `co_await`).
@@ -129,6 +141,9 @@ Each is one small program; run it with `cx run --example <name>`.
 | `try_anything` | `?` on `std::optional`, `std::expected` (with `--profile cxx23`) and a type of your own |
 | `propagate` | `std::move(r).propagate()`: returning an error without a macro |
 | `validate` | every problem at once: `zip_all`, `collect_all`, `Error::join` |
+| `combinators` | `and_also`, `ensure`, `recover<T>`, `and_then_some`, `first_ok`, `with_ec` |
+| `write_file` | `result::bracket`: an atomic write that reports a failed `close` and cleans up |
+| `retry` | `result::lazy`: a flaky step retried with a backoff, and a memoised config |
 | `exit_codes` | `BasicError<Kind>`, `exit_code_of` and `RESULT_MAIN`: `cx run --example exit_codes -- --fetch` |
 | `niche` | `niche_traits`: `Option<T>` and `Result<void, E>` without a flag |
 | `wide_format` | `std::format(L"{}", r)` and `std::wcout << r` |

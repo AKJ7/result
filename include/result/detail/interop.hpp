@@ -284,6 +284,73 @@ template <class T>
     return Err(r.ec);
 }
 
+namespace detail {
+
+/** @brief What `with_ec` returns for a function `Fn` called with an `EC&`: `Result<U, EC>`, `U` without references. */
+template <class EC, class Fn>
+struct with_ec_result {
+    using type = Result<std::remove_cvref_t<std::invoke_result_t<Fn, EC&>>, EC>;
+};
+template <class EC, class Fn>
+    requires std::is_void_v<std::invoke_result_t<Fn, EC&>>
+struct with_ec_result<EC, Fn> {
+    using type = Result<void, EC>;
+};
+
+} // namespace detail
+
+/**
+ * @brief Calls a function that reports errors through a `std::error_code&` out-parameter, as
+ * `<filesystem>` does, and returns a `Result`.
+ *
+ * Creates a cleared error code, calls `f(ec)`, and returns `Err(ec)` if `f` set it, otherwise
+ * `Ok(r)` with what `f` returned (`Ok()` for a `void` `f`). What `f` returns on failure (such as
+ * `file_size`'s `static_cast<std::uintmax_t>(-1)`) is dropped, so it can't be mistaken for a value.
+ *
+ * @code
+ * RESULT_TRY_VOID(result::with_ec([&](auto& ec) { std::filesystem::rename(tmp, file, ec); }));
+ *
+ * Result<std::uintmax_t, std::error_code> size =
+ *     result::with_ec([&](auto& ec) { return std::filesystem::file_size(p, ec); });
+ * @endcode
+ *
+ * @tparam EC the error code type: `std::error_code`, or one that works the same way, such as
+ * `boost::system::error_code` (value-initialized means "no error", `bool` means "set").
+ * @param f called once with the error code.
+ * @return `Result<U, EC>`, with `U` what `f` returns, without references.
+ */
+template <class EC = std::error_code, class Fn>
+[[nodiscard]] constexpr auto with_ec(Fn&& f) noexcept(
+    std::is_nothrow_invocable_v<Fn, EC&> && std::is_nothrow_default_constructible_v<EC> &&
+    std::is_nothrow_move_constructible_v<EC> &&
+    (std::is_void_v<std::invoke_result_t<Fn, EC&>> ||
+     std::is_nothrow_constructible_v<std::remove_cvref_t<std::invoke_result_t<Fn, EC&>>,
+                                     std::invoke_result_t<Fn, EC&>>)) -> typename detail::with_ec_result<EC, Fn>::type {
+    using R = typename detail::with_ec_result<EC, Fn>::type;
+    EC ec{};
+    if constexpr (std::is_void_v<typename R::value_type>) {
+        std::invoke(std::forward<Fn>(f), ec);
+        if (ec) {
+            return R(in_place_err, std::move(ec));
+        }
+        return R(in_place_ok);
+    } else {
+        typename R::value_type value(std::invoke(std::forward<Fn>(f), ec));
+        if (ec) {
+            return R(in_place_err, std::move(ec));
+        }
+        return R(in_place_ok, std::move(value));
+    }
+}
+
+/** @brief Gives `with_ec` a readable error for a function that doesn't take an error code. */
+template <class EC = std::error_code, class Fn>
+    requires(!std::is_invocable_v<Fn, EC&>)
+void with_ec(Fn&&) {
+    static_assert(std::is_invocable_v<Fn, EC&>,
+                  "with_ec: the function must accept the error code it sets, as a std::error_code& (or EC&)");
+}
+
 /** @brief `std::errc` errors convert to `std::error_code`, so `RESULT_TRY` can pass them on. */
 template <>
 struct error_from<std::error_code, std::errc> {

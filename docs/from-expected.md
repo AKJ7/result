@@ -132,7 +132,36 @@ Code that can't use macros can return a failed `Result`'s error with
 `result::Option`): making a function that returns `std::expected` a coroutine is not allowed.
 
 `<result/error.hpp>`'s `result::context("...")` and `result::with_kind(k)` also work with
-`std::expected`'s `transform_error`.
+`std::expected`'s `transform_error`, and so does `result::err_into<E2>`, which converts an error the
+way `RESULT_TRY` does.
+
+## Checks and error handling without a lambda
+
+Two `or_else` and `and_then` patterns come up in almost every chain, and `Result` has a member for
+each:
+
+```cpp
+// std::expected
+auto cfg = parse(text)
+               .and_then([](Config c) -> std::expected<Config, Error> {
+                   if (c.port == 0) return std::unexpected(Error("port must be set"));
+                   return c;
+               })
+               .or_else([](Error e) -> std::expected<Config, Error> {
+                   if (e.is<NotFound>()) return default_config();
+                   return std::unexpected(std::move(e));
+               });
+
+// Result
+auto cfg = parse(text)
+               .ensure([](const Config& c) { return c.port != 0; }, [] { return result::fail("port must be set"); })
+               .recover<NotFound>([] { return default_config(); });
+```
+
+`ensure` turns an `Ok` into an `Err` when a check fails. `recover_if(pred, f)` (and `recover<X>(f)`
+for `result::Error`) handles only the errors it matches and passes the others on untouched, where
+`or_else` has to rebuild them; `recover(f)` handles every error, with `f` returning a plain value.
+`and_also(f)` runs a check that can fail and keeps the value.
 
 ## Lambdas that return both an error and a value
 

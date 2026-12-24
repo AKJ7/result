@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Combinators that replace the lambdas chains write by hand: `r.and_also(f)` (a check that can
+  fail, keeping the value; also on `Option`), `r.ensure(pred, make_err)`, `r.recover(f)`,
+  `r.recover_if(pred, f)`, `r.recover<X>(f)` for `Result<T, Error>`, `r.err_into<E2>()` and the
+  function object `result::err_into<E2>`, `merge()` on `Result<T, T>`, and
+  `r.and_then_some(f, make_err)` for lookups that return an `Option` or a `std::optional`. Errors
+  convert the way `RESULT_TRY` converts them. Misuse fails with a `static_assert` that names the
+  member.
+- `result::try_transform<C>(range, f)`, `result::try_transform_all<C>(range, f)` and
+  `range | result::try_map(f)`: map a range with a function that can fail, and collect.
+  `result::first_ok(range)`: the first `Ok`, read lazily, or every error.
+- `result::with_ec(f)`: calls a function that reports errors through a `std::error_code&`
+  out-parameter (as `<filesystem>` does) and returns a `Result`.
+- `result::then(cond, f)` and `result::then_some(cond, v)`: Rust's `bool::then` and
+  `bool::then_some`, in `<result/option.hpp>`.
+- `<result/bracket.hpp>`: `result::bracket(acquire, use, release)` for resources whose release can
+  fail (closing a written file, committing a transaction). The release always runs, even when
+  `use` throws; a failed release is reported, and `use`'s error wins when both fail. Also
+  `result::finally(f)`, a scope guard whose release returns a `Result`,
+  `result::set_release_error_handler`, and `result::merge_errors(main, released)`.
+- `<result/lazy.hpp>`: `result::lazy(f)`, a step that runs when asked, with `map`, `and_then`,
+  `or_else` and the other combinators; `retry` with a `RetryPolicy` (attempts, which errors,
+  `result::exponential` or `result::fixed` backoff, a callback); `memoize`, which keeps the first
+  `Ok` and runs again after an `Err`, `memoize_sync` for several threads, and `memoize_errors`;
+  `result::AnyLazy<R>`, the type-erased form; and `result::first_ok(step1, step2, ...)`.
+- `Error::with_note(note)` and `Error::notes()`: a related problem that isn't the error's cause.
+  `{}` prints notes in parentheses after the chain, and `{:#}` under "Notes:".
+- A `tsan` profile (`cx test --profile tsan`) runs the tests under ThreadSanitizer.
+
+### Changed
+
+- Including `<result/result.hpp>` costs about a quarter more preprocessed code (the new members).
+
 ## 1.2.0 - 2026-12-19
 
 ### Added

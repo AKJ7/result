@@ -37,6 +37,10 @@ level = "strict"
 inherits = "debug"
 sanitizers = ["address", "undefined"]
 
+[profile.tsan]
+inherits = "debug"
+sanitizers = ["thread"]
+
 [profile.cxx23]
 inherits = "debug"
 flags = ["-std=c++23"]
