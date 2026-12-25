@@ -155,6 +155,40 @@ a destructor stays the right answer.)
 - `result::AnyLazy<R>` erases the step's type, for containers.
 - `result::first_ok(step1, step2, ...)` runs fallbacks in turn, like `first_ok(range)`.
 
+### Results with warnings: `<result/diagnosed.hpp>`
+
+Rust's `std` has no such type (Haskell calls it `These`; compilers keep `Diagnostics`). Work that
+succeeded, or failed, with something to say: a config parser that skips an unknown key, a
+resolver that picks a version nobody pinned. Warnings are values, so nothing is printed until the
+caller asks, and a test can check them.
+
+- `result::Diagnosed<T, E, W = E>` is a `Result<T, E>` and an ordered list of `W`. `Ok(v)`,
+  `Err(e)` and a `Result` convert to it with no warnings. `d.warn(w)`, `d.warn("unknown key
+  `{}`", k)` (checked at compile time; an `Error` records where) and `d.warn_all(range)` add
+  warnings; `warnings()`, `has_warnings()`, `warning_count()` and `take_warnings()` read them.
+- `has_value()`, `value()`, `error()`, `value_or()`, `operator*`, `expect()` and the Rust names
+  `is_ok()`, `is_err()` work as on a `Result`; `result()` gives the `Result` for everything else.
+- `transform`, `transform_error` (and `map`, `map_err`), `inspect`, `inspect_err`,
+  `map_warnings` and `inspect_warnings` keep the warnings. `and_then(f)` takes an `f` that returns
+  a `Result` or a `Diagnosed`, whose warnings come after these; `or_else(f)` keeps the warnings of
+  the failed attempt.
+- Taking it apart: `into_result()` drops the warnings, `split()` returns both, `report(f)` calls
+  `f` with each warning and returns the `Result` (the bridge to a logger), and `deny_warnings()`
+  turns warnings into an `Err`, like `-Werror` (`Error::join` merges several `Error`s;
+  `deny_warnings(f)` makes other errors).
+- `?` doesn't accept a `Diagnosed`, as it would drop the warnings. In a function that returns
+  one, collect them with `result::Warnings<W>`: `RESULT_TRY_ASSIGN(auto x,
+  warnings.absorb(step()))` keeps `step`'s warnings, and on an error returns every warning with
+  it; `std::move(warnings).with_value(v)` (or `with_error(e)`, `with_result(r)`) makes the
+  function's `Diagnosed`. Or use `co_await step()`, which keeps them by itself;
+  `co_await result::warning(w)` adds one.
+- `result::collect_diagnosed<C>(range)` stops at the first error and keeps every warning up to it;
+  `result::collect_all<C>(range)` keeps every error and every warning.
+- `truncate_warnings(n)` keeps the first `n` and counts the rest.
+- `std::format("{}", d)` prints `Ok(3) [2 warnings]`; `{:#}` lists the warnings, one per line.
+- With no warnings, a chain of `and_then` costs the same as on a `Result`: an empty
+  `std::vector` allocates nothing.
+
 ## `Option`
 
 `<result/option.hpp>` has Rust's `std::option::Option<T>` as `result::Option<T>`, with the same

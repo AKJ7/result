@@ -31,6 +31,20 @@
 - `Error::with_note(note)` and `Error::notes()`: a related problem that isn't the error's cause.
   `{}` prints notes in parentheses after the chain, and `{:#}` under "Notes:".
 - A `tsan` profile (`cx test --profile tsan`) runs the tests under ThreadSanitizer.
+- `<result/diagnosed.hpp>`: `result::Diagnosed<T, E, W = E>`, a `Result` with an ordered list of
+  warnings, for work that succeeded (or failed) with something to say. `warn` (also with a format
+  string checked at compile time), `warn_all`, `warnings()`, `take_warnings()` and
+  `truncate_warnings(n)`; `transform`, `transform_error`, `map_warnings`, `inspect_warnings`,
+  `and_then` (with a function that returns a `Result` or a `Diagnosed`) and `or_else`, which keep
+  the warnings in order; `into_result()`, `split()`, `report(f)` (hands each warning to `f`) and
+  `deny_warnings()` (warnings become the error, merged with `Error::join`). `result::Warnings<W>`
+  collects warnings in a function, and its `absorb(step)` keeps a step's warnings through
+  `RESULT_TRY_ASSIGN` and returns all of them with an error; in a function that returns a
+  `Diagnosed`, `co_await` keeps them by itself, and `co_await result::warning(w)` adds one. `?`
+  refuses a `Diagnosed`, with a message that names these. `result::collect_diagnosed<C>(range)`,
+  and `result::collect_all` over `Diagnosed`. `{}` prints `Ok(3) [2 warnings]`, `{:#}` lists
+  them. The GDB, LLDB and Visual Studio views show a `Diagnosed` as `Ok(3) [2 warnings]`, with its
+  warnings when expanded. Example: `diagnosed`.
 - Builds without cx, described in `docs/build-systems.md`:
   - CMake (3.23+): the target `result::result`, an install with a CMake package
     (`find_package(result)`, which also sets `result_MODULE_INTERFACE` to the installed

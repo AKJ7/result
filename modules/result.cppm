@@ -18,6 +18,7 @@ module;
 
 #include <result/bracket.hpp>
 #include <result/coro.hpp>
+#include <result/diagnosed.hpp>
 #include <result/lazy.hpp>
 #include <result/option.hpp>
 #include <result/result.hpp>
@@ -113,6 +114,13 @@ using result::lazy;
 using result::Memo;
 using result::RetryPolicy;
 
+// diagnosed.hpp
+using result::Absorbed;
+using result::collect_diagnosed;
+using result::Diagnosed;
+using result::warning;
+using result::Warnings;
+
 // error.hpp
 #if RESULT_HAS_FORMAT
 using result::BasicError;
@@ -146,6 +154,9 @@ using result::detail::tryable;
 namespace result::detail::module_anchors {
 using CoroResult = std::coroutine_traits<Result<int, int>>::promise_type;
 using CoroOption = std::coroutine_traits<Option<int>>::promise_type;
+using CoroDiagnosed = std::coroutine_traits<Diagnosed<int, int>>::promise_type;
+using TryAbsorbed = try_traits<Absorbed<int, int, int>>;
+using TryDiagnosed = try_traits<Diagnosed<int, int>>;
 using HashResult = std::hash<Result<int, int>>;
 using HashOption = std::hash<Option<int>>;
 using TryResult = try_traits<Result<int, int>>;
@@ -159,6 +170,8 @@ using FormatResult = std::formatter<Result<int, int>, char>;
 using FormatOption = std::formatter<Option<int>, char>;
 using WideFormatResult = std::formatter<Result<int, int>, wchar_t>;
 using WideFormatOption = std::formatter<Option<int>, wchar_t>;
+using FormatDiagnosed = std::formatter<Diagnosed<int, int>, char>;
+using WideFormatDiagnosed = std::formatter<Diagnosed<int, int>, wchar_t>;
 using FormatError = std::formatter<Error, char>;
 using ErrorFrom = error_from<Error, std::error_code>;
 using ContextOfError = context_traits<Error>;

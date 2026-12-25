@@ -1,5 +1,6 @@
 # GDB pretty-printers for the result library: Result, Option and Error print as Rust's Debug
-# text, e.g. `Ok(3)`, `Err("boom")`, `Some(3)`, `None`, `Error("outer: inner")`.
+# text, e.g. `Ok(3)`, `Err("boom")`, `Some(3)`, `None`, `Error("outer: inner")`; a Diagnosed as
+# its result and how many warnings it has, `Ok(3) [2 warnings]`, with the warnings as children.
 #
 # Load them from ~/.gdbinit (or a project's .gdbinit):
 #
@@ -108,11 +109,49 @@ class ErrorPrinter:
         return 'Error("%s")' % ": ".join(messages)
 
 
+def _count_warnings(n):
+    return "%d warning%s" % (n, "" if n == 1 else "s")
+
+
+class WarningsPrinter:
+    """The warnings of a Diagnosed or a Warnings, listed as children."""
+
+    def __init__(self, value):
+        self.value = value
+        self.items = _vector_items(value["warnings_"])
+        self.dropped = int(value["dropped_"])
+
+    def count(self):
+        return len(self.items) + self.dropped
+
+    def children(self):
+        for i, item in enumerate(self.items):
+            yield "[%d]" % i, item
+
+    def display_hint(self):
+        return "array"
+
+
+class DiagnosedPrinter(WarningsPrinter):
+    def to_string(self):
+        text = ResultPrinter(self.value["result_"]).to_string()
+        if self.count():
+            text += " [%s]" % _count_warnings(self.count())
+        return text
+
+
+class WarningsCollectorPrinter(WarningsPrinter):
+    def to_string(self):
+        return "Warnings(%s)" % _count_warnings(self.count())
+
+
 def build_pretty_printer():
     pp = gdb.printing.RegexpCollectionPrettyPrinter("result")
     pp.add_printer("Result", "^result::Result<.*>$", ResultPrinter)
     pp.add_printer("Option", "^result::Option<.*>$", OptionPrinter)
     pp.add_printer("BasicError", "^result::BasicError<.*>$", ErrorPrinter)
+    pp.add_printer("Diagnosed", "^result::Diagnosed<.*>$", DiagnosedPrinter)
+    pp.add_printer("Warnings", "^result::Warnings<.*>$", WarningsCollectorPrinter)
     return pp
 
 

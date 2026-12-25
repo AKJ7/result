@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Visual Studio visualizers for the result library: Result, Option and Error show as Rust's Debug
-  text, e.g. Ok(3), Err("boom"), Some(3), None. Add this file to a project (or to
-  %USERPROFILE%\Documents\Visual Studio 2022\Visualizers). It reads the library's storage layout,
-  so it belongs to the version it ships with.
+  text, e.g. Ok(3), Err("boom"), Some(3), None; a Diagnosed as Ok(3) [2 warnings]. Add this file
+  to a project (or to %USERPROFILE%\Documents\Visual Studio 2022\Visualizers). It reads the
+  library's storage layout, so it belongs to the version it ships with.
 -->
 <AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
   <Type Name="result::detail::Empty">
@@ -44,6 +44,28 @@
     <DisplayString>Error({node_._Mypair._Myval2->messages})</DisplayString>
     <Expand>
       <ExpandedItem Condition="node_._Mypair._Myval2 != 0">node_._Mypair._Myval2->messages</ExpandedItem>
+    </Expand>
+  </Type>
+
+  <!-- A Diagnosed shows its result and how many warnings it has: Ok(3) [2 warnings]. -->
+  <Type Name="result::Diagnosed&lt;*,*,*&gt;">
+    <Intrinsic Name="count" Expression="(warnings_._Mypair._Myval2._Mylast - warnings_._Mypair._Myval2._Myfirst) + dropped_" />
+    <DisplayString Condition="count() == 0">{result_}</DisplayString>
+    <DisplayString Condition="count() == 1">{result_} [1 warning]</DisplayString>
+    <DisplayString>{result_} [{count()} warnings]</DisplayString>
+    <Expand>
+      <Item Name="result">result_</Item>
+      <Item Name="warnings">warnings_</Item>
+      <Item Name="dropped warnings" Condition="dropped_ != 0">dropped_</Item>
+    </Expand>
+  </Type>
+
+  <Type Name="result::Warnings&lt;*&gt;">
+    <Intrinsic Name="count" Expression="(warnings_._Mypair._Myval2._Mylast - warnings_._Mypair._Myval2._Myfirst) + dropped_" />
+    <DisplayString Condition="count() == 1">Warnings(1 warning)</DisplayString>
+    <DisplayString>Warnings({count()} warnings)</DisplayString>
+    <Expand>
+      <ExpandedItem>warnings_</ExpandedItem>
     </Expand>
   </Type>
 </AutoVisualizer>

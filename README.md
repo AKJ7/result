@@ -54,6 +54,11 @@ int port = parse_port(arg)
 - **Releases that can fail.** `result::bracket(acquire, use, release)` always releases and reports
   a failed release (a `close` that hits a full disk) without hiding the error of the work;
   `result::finally(f)` is a scope guard whose release returns a `Result`. Example: `write_file`.
+- **Results with warnings.** `result::Diagnosed<T, E>` is a `Result` with a list of warnings, for
+  work that succeeded (or failed) with something to say. `result::Warnings` collects them in a
+  function, `absorb` keeps them through `RESULT_TRY_ASSIGN` and `co_await` keeps them by itself;
+  `report(f)` hands them to a logger and `deny_warnings()` turns them into an error. Example:
+  `diagnosed`.
 - **Deferred work.** `result::lazy(f)` composes a step without running it, then `retry`s it with a
   backoff, or `memoize`s it so it runs once (and again after an error), also across threads.
   Example: `retry`.
@@ -80,7 +85,8 @@ result = "^1"
 ```
 
 - Include `<result/result.hpp>`, and `<result/option.hpp>`, `<result/error.hpp>`,
-  `<result/coro.hpp>`, `<result/bracket.hpp>` or `<result/lazy.hpp>` for those parts. Make
+  `<result/coro.hpp>`, `<result/bracket.hpp>`, `<result/lazy.hpp>` or `<result/diagnosed.hpp>`
+  for those parts. Make
   values with `Ok(x)`, `Ok()` (for `Result<void, E>`) and `Err(e)`. A bare value doesn't
   convert, so `Result<int, int>` is never ambiguous.
 - Rust's names are kept. Only `and`, `or` and `xor` are renamed, to `and_`, `or_` and `xor_`,
@@ -123,8 +129,9 @@ described in `docs/build-systems.md`:
 - **`RESULT_TRY`**, the expression form of `?`, needs GCC or Clang; elsewhere it is a compile
   error that names `RESULT_TRY_ASSIGN`, `RESULT_TRY_VOID` and `co_await`, which work everywhere.
 - **Debuggers:** `tools/gdb/result_printers.py`, `tools/lldb/result_formatters.py` and
-  `tools/natvis/result.natvis` show a `Result` as `Ok(3)`, an `Option` as `Some(3)` and an
-  `Error` as `Error("outer: inner")`. Load them with `source <path>` in `~/.gdbinit`,
+  `tools/natvis/result.natvis` show a `Result` as `Ok(3)`, an `Option` as `Some(3)`, an
+  `Error` as `Error("outer: inner")` and a `Diagnosed` as `Ok(3) [2 warnings]`, with its warnings
+  when expanded. Load them with `source <path>` in `~/.gdbinit`,
   `command script import <path>` in `~/.lldbinit`, or by adding the `.natvis` file to a Visual
   Studio project.
 - **Lifetimes:** Clang's `-Wdangling` warns when a reference into a temporary outlives it, as in
@@ -164,6 +171,7 @@ Each is one small program; run it with `cx run --example <name>`.
 | `combinators` | `and_also`, `ensure`, `recover<T>`, `and_then_some`, `first_ok`, `with_ec` |
 | `write_file` | `result::bracket`: an atomic write that reports a failed `close` and cleans up |
 | `retry` | `result::lazy`: a flaky step retried with a backoff, and a memoised config |
+| `diagnosed` | `result::Diagnosed`: a config parser that warns and keeps going; `report` and `deny_warnings` |
 | `exit_codes` | `BasicError<Kind>`, `exit_code_of` and `RESULT_MAIN`: `cx run --example exit_codes -- --fetch` |
 | `niche` | `niche_traits`: `Option<T>` and `Result<void, E>` without a flag |
 | `wide_format` | `std::format(L"{}", r)` and `std::wcout << r` |
@@ -211,6 +219,8 @@ share of inputs that fail. Lower is better; differences under about 5% are noise
 | `Result<int, Error>` with `fail` and `.context()` | 2.8 / 3.6 | 3.3 / 4.2 | 31.9 / 38.0 |
 | `collect` (stops at the first error) | 3.2 / 2.3 | 0.25 / 0.16 | 0.01 / 0.01 |
 | `collect_all` (keeps every error) | 3.6 / 2.5 | 3.5 / 2.4 | 2.7 / 2.0 |
+| `Result<int, enum>`: 3 steps of `and_then` | 5.4 / 6.8 | 5.3 / 6.7 | 3.9 / 4.9 |
+| `Diagnosed<int, enum>`: the same, with no warnings | 5.8 / 5.0 | 5.8 / 4.9 | 3.9 / 3.6 |
 
 - `Option`'s methods cost the same as `std::optional`'s with GCC. With Clang they cost up to 16%
   more than the hand-written loop, and up to 7% more than `std::optional`'s methods.
@@ -225,6 +235,9 @@ share of inputs that fail. Lower is better; differences under about 5% are noise
   loops where failures are common.
 - `collect` stops reading at the first error, so its per-input cost falls as errors get common;
   `collect_all` always reads everything.
+- A `Diagnosed` that doesn't warn costs up to 8% more than a `Result` with GCC, and with Clang
+  about a quarter less, as Clang compiles the `Result` chain into slower code. These two rows were
+  measured on 2026-12-25, the same way as the others.
 
 **Niche storage**: summing 1 Mi `Option<Fd>` (4 bytes each, with a `niche_traits`) takes
 **192 / 163 µs**, against **346 / 304 µs** for `std::optional<Fd>` (8 bytes each): half the

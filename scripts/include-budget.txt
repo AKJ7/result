@@ -7,3 +7,4 @@ error.hpp|157188
 coro.hpp|205576
 lazy.hpp|161316
 bracket.hpp|152126
+diagnosed.hpp|246633

@@ -46,6 +46,7 @@
 #include <utility>
 #include <vector>
 
+#include "detail/located_format.hpp"
 #include "result.hpp"
 
 #if !RESULT_HAS_FORMAT
@@ -109,26 +110,6 @@ template <class From>
         return std::format("{}", e);
     }
 }
-
-/**
- * @brief A format string that also records where it was written, for `fail`.
- *
- * Its constructor is `consteval`, so the format string is checked at compile time as
- * `std::format`'s is.
- */
-template <class... Args>
-struct LocatedFormat {
-    /** @brief The checked format string. */
-    std::format_string<Args...> fmt;
-    /** @brief Where `fail` was called. */
-    std::source_location location;
-
-    template <class S>
-        requires std::convertible_to<const S&, std::string_view>
-    consteval LocatedFormat(const S& s, // NOLINT(google-explicit-constructor)
-                            std::source_location loc = std::source_location::current())
-        : fmt(s), location(loc) {}
-};
 
 } // namespace detail
 

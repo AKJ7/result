@@ -5,8 +5,9 @@
 #   2. tests/headers/smoke.cpp builds and runs in C++20 and C++23, with -fno-exceptions -fno-rtti,
 #      with RESULT_NO_FORMAT, and without GNU statement expressions (as on MSVC);
 #   3. <result/error.hpp> stops with its own #error under RESULT_NO_FORMAT, RESULT_TRY with a
-#      clear static_assert without statement expressions, and misused combinators (merge, with_ec,
-#      recover<T>, and_also, ensure) with a static_assert that names them;
+#      clear static_assert without statement expressions, misused combinators (merge, with_ec,
+#      recover<T>, and_also, ensure) with a static_assert that names them, and `?` that would drop
+#      a Diagnosed's warnings with one that names the alternatives;
 #   4. the include cost: the preprocessed size of the library's own code (not the standard
 #      library's) in each header stays within 10% of scripts/include-budget.txt.
 #      `--update-budget` records the current sizes.
@@ -26,7 +27,7 @@ fail() {
     exit 1
 }
 
-headers=(result.hpp option.hpp error.hpp coro.hpp macros.hpp lazy.hpp bracket.hpp)
+headers=(result.hpp option.hpp error.hpp coro.hpp macros.hpp lazy.hpp bracket.hpp diagnosed.hpp)
 
 echo "== each header on its own ($cxx)"
 for h in "${headers[@]}"; do
@@ -87,6 +88,23 @@ void f() { $code static_cast<void>(x); }"
     fi
     grep -qF "$expected" <<<"$msg" || fail "the message for \`$code\` is missing \`$expected\`: $msg"
 done
+# `?` and co_await where they would drop a Diagnosed's warnings.
+diagnosed_misuses=(
+    "result::Diagnosed<int, int> f() { RESULT_TRY_ASSIGN(int x, d()); return result::Ok(x); }|use Warnings::absorb(d)"
+    "result::Result<int, int> f() { result::Warnings<int> w; RESULT_TRY_ASSIGN(int x, w.absorb(d())); return result::Ok(x); }|drops the warnings in a function that returns a Result"
+    "result::Result<int, int> f() { int x = co_await d(); co_return x; }|use Warnings::absorb(d)"
+)
+for misuse in "${diagnosed_misuses[@]}"; do
+    code=${misuse%%|*}
+    expected=${misuse#*|}
+    src="#include <result/diagnosed.hpp>
+result::Diagnosed<int, int> d();
+$code"
+    if msg=$(echo "$src" | "$cxx" -std=c++20 -Iinclude -x c++ -fsyntax-only - 2>&1); then
+        fail "this misuse compiled: $code"
+    fi
+    grep -qF "$expected" <<<"$msg" || fail "the message for \`$code\` is missing \`$expected\`: $msg"
+done
 echo "ok"
 
 echo "== include cost"
@@ -94,7 +112,7 @@ budget=scripts/include-budget.txt
 update=false
 [[ "${1:-}" == --update-budget ]] && update=true
 $update && : >"$budget.new"
-for variant in "result.hpp|" "result.hpp|-DRESULT_NO_FORMAT" "option.hpp|" "error.hpp|" "coro.hpp|" "lazy.hpp|" "bracket.hpp|"; do
+for variant in "result.hpp|" "result.hpp|-DRESULT_NO_FORMAT" "option.hpp|" "error.hpp|" "coro.hpp|" "lazy.hpp|" "bracket.hpp|" "diagnosed.hpp|"; do
     h=${variant%%|*}
     flags=${variant#*|}
     # shellcheck disable=SC2086

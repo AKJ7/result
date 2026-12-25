@@ -3,7 +3,8 @@
 // - niche storage (Option<Fd> is 4 bytes) against a flag (std::optional<Fd> is 8), over 1 Mi values;
 // - the failure path of result::Error (heap, context) against std::string and enum errors;
 // - RESULT_TRY_ASSIGN on std::expected against the hand-written early return (C++23);
-// - collect_all against collect.
+// - collect_all against collect;
+// - a Diagnosed chain that doesn't warn against the same chain on Result.
 // Arguments are the percentage of failing inputs (0, 1, 50).
 //
 //   cx bench --release --bench features
@@ -18,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include <result/diagnosed.hpp>
 #include <result/error.hpp>
 #include <result/option.hpp>
 
@@ -287,6 +289,20 @@ void BM_CollectAll(benchmark::State& state) {
     items(state, data.size());
 }
 
+// --- Diagnosed against Result -------------------------------------------------------------------
+
+/** @brief Three steps: parse, halve if even (else fail), add one. */
+template <class R>
+R chain(const std::string& s) {
+    return R(parse_enum(s))
+        .and_then([](int n) { return n % 2 == 0 ? Result<int, ParseError>(Ok(n / 2)) : Result<int, ParseError>(Err(ParseError::NotANumber)); })
+        .and_then([](int n) { return Result<int, ParseError>(Ok(n + 1)); })
+        .and_then([](int n) { return Result<int, ParseError>(Ok(n * 3)); });
+}
+
+void BM_ResultChain(benchmark::State& state) { run_parse(state, chain<Result<int, ParseError>>); }
+void BM_DiagnosedChain(benchmark::State& state) { run_parse(state, chain<result::Diagnosed<int, ParseError>>); }
+
 } // namespace
 
 BENCHMARK(BM_OptionChain)->Arg(0)->Arg(1)->Arg(50);
@@ -301,5 +317,7 @@ BENCHMARK(BM_ErrorString)->Arg(0)->Arg(1)->Arg(50);
 BENCHMARK(BM_ErrorWithContext)->Arg(0)->Arg(1)->Arg(50);
 BENCHMARK(BM_Collect)->Arg(0)->Arg(1)->Arg(50);
 BENCHMARK(BM_CollectAll)->Arg(0)->Arg(1)->Arg(50);
+BENCHMARK(BM_ResultChain)->Arg(0)->Arg(1)->Arg(50);
+BENCHMARK(BM_DiagnosedChain)->Arg(0)->Arg(1)->Arg(50);
 
 BENCHMARK_MAIN();

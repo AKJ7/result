@@ -44,6 +44,7 @@ target_sources(result INTERFACE
   FILES
     include/result/bracket.hpp
     include/result/coro.hpp
+    include/result/diagnosed.hpp
     include/result/detail/collect.hpp
     include/result/detail/combine.hpp
     include/result/detail/config.hpp
@@ -51,6 +52,7 @@ target_sources(result INTERFACE
     include/result/detail/deref.hpp
     include/result/detail/interop.hpp
     include/result/detail/iter.hpp
+    include/result/detail/located_format.hpp
     include/result/detail/macro_config.hpp
     include/result/detail/panic.hpp
     include/result/detail/storage.hpp
