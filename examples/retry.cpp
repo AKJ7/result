@@ -46,7 +46,7 @@ int main() {
         .backoff = result::exponential(10ms, 100ms),
         .on_retry = [](const Error& e, unsigned left) { std::printf("%s; retrying (%u left)\n", e.to_string().c_str(), left); },
     });
-    std::printf("body: %s\n", body.unwrap().c_str());
+    std::printf("body: %s\n", body.value().c_str());
 
     // Loaded on first use; a failed load isn't kept, so the next get() tries again.
     static int loads = 0;
@@ -58,7 +58,7 @@ int main() {
                   }).memoize();
     for (int i = 0; i < 3; ++i) {
         auto c = config.get();
-        std::printf("config: %s\n", c.is_ok() ? c.unwrap().c_str() : c.unwrap_err().to_string().c_str());
+        std::printf("config: %s\n", c.has_value() ? c.value().c_str() : c.error().to_string().c_str());
     }
     std::printf("loads: %d\n", loads);
 }

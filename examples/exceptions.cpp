@@ -13,6 +13,6 @@ int checked_stoi(const std::string& s) { return std::stoi(s); } // throws std::i
 int main() {
     auto good = result::try_call<std::invalid_argument>(checked_stoi, std::string("12"));
     auto bad = result::try_call<std::invalid_argument>(checked_stoi, std::string("twelve"));
-    std::printf("%d\n", good.unwrap());
-    std::printf("caught: %s\n", bad.unwrap_err().what());
+    std::printf("%d\n", good.value());
+    std::printf("caught: %s\n", bad.error().what());
 }

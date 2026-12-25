@@ -51,17 +51,17 @@ std::optional<std::string> env(const std::map<std::string, std::string>& vars, c
 
 int main() {
     auto missing = open_file("/nonexistent/config");
-    std::printf("open:         %s\n", std::format("{}", missing.map([](std::FILE*) { return 0; })).c_str());
+    std::printf("open:         %s\n", std::format("{}", missing.transform([](std::FILE*) { return 0; })).c_str());
 
     std::printf("to_int(\"12\"):  %s\n", std::format("{}", to_int("12")).c_str());
-    std::printf("to_int(\"1x\"):  %s\n", std::format("{}", to_int("1x").map_err([](auto e) { return e.message(); })).c_str());
+    std::printf("to_int(\"1x\"):  %s\n", std::format("{}", to_int("1x").transform_error([](auto e) { return e.message(); })).c_str());
 
     auto caught = result::try_call<std::invalid_argument>(strict_parse, std::string());
     std::printf("try_call:     %s\n", std::format("{}", caught).c_str());
 
     const std::map<std::string, std::string> vars = {{"PORT", "8080"}};
     auto port = result::ok_or(env(vars, "PORT"), std::string("PORT is not set")).and_then([](const std::string& s) {
-        return to_int(s).map_err([](std::error_code e) { return e.message(); });
+        return to_int(s).transform_error([](std::error_code e) { return e.message(); });
     });
     std::printf("PORT:         %s\n", std::format("{}", port).c_str());
 
@@ -73,7 +73,7 @@ int main() {
         std::printf("rethrown:     %s\n", e.what());
     }
 
-    const bool ok = missing.is_err() && to_int("12") == Ok(12) && to_int("1x").is_err() && caught.is_err() &&
+    const bool ok = !missing.has_value() && to_int("12") == Ok(12) && !to_int("1x").has_value() && !caught.has_value() &&
                     port == Ok(8080) && threw;
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

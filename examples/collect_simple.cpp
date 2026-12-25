@@ -16,7 +16,7 @@ int main() {
     std::vector<Result<int, int>> one_bad = {Ok(1), Err(99), Ok(3)};
 
     auto values = result::collect<std::vector<int>>(all_ok);
-    std::printf("collected %zu values\n", values.unwrap().size());
-    std::printf("first error: %d\n", result::collect<std::vector<int>>(one_bad).unwrap_err());
-    std::printf("sum: %d\n", result::sum(all_ok).unwrap());
+    std::printf("collected %zu values\n", values.value().size());
+    std::printf("first error: %d\n", result::collect<std::vector<int>>(one_bad).error());
+    std::printf("sum: %d\n", result::sum(all_ok).value());
 }

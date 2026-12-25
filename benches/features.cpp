@@ -81,7 +81,7 @@ void BM_OptionChain(benchmark::State& state) {
     for (auto _ : state) {
         std::int64_t sum = 0;
         for (const auto& s : data) {
-            sum += parse_option(s).filter([](int n) { return n % 3 != 0; }).map([](int n) { return n * 2; }).unwrap_or(0);
+            sum += parse_option(s).filter([](int n) { return n % 3 != 0; }).transform([](int n) { return n * 2; }).value_or(0);
         }
         benchmark::DoNotOptimize(sum);
     }
@@ -159,7 +159,7 @@ void BM_SumOptionNiche(benchmark::State& state) {
     for (auto _ : state) {
         std::int64_t sum = 0;
         for (const auto& fd : data) {
-            sum += fd.is_some() ? fd->value : 0;
+            sum += fd.has_value() ? fd->value : 0;
         }
         benchmark::DoNotOptimize(sum);
     }
@@ -208,7 +208,7 @@ void run_parse(benchmark::State& state, Parse parse) {
     for (auto _ : state) {
         std::int64_t sum = 0;
         for (const auto& s : data) {
-            sum += parse(s).unwrap_or(0);
+            sum += parse(s).value_or(0);
         }
         benchmark::DoNotOptimize(sum);
     }

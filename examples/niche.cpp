@@ -49,6 +49,6 @@ int main() {
     std::printf("sizeof(Result<void, Status>) = %zu   (Status: %zu)\n", sizeof(result::Result<void, Status>),
                 sizeof(Status));
 
-    std::printf("open: %s, %s\n", open_file(true).is_some() ? "Some" : "None", open_file(false).is_some() ? "Some" : "None");
-    std::printf("check: %s, %s\n", check(true).is_ok() ? "Ok" : "Err", check(false).is_ok() ? "Ok" : "Err");
+    std::printf("open: %s, %s\n", open_file(true).has_value() ? "Some" : "None", open_file(false).has_value() ? "Some" : "None");
+    std::printf("check: %s, %s\n", check(true).has_value() ? "Ok" : "Err", check(false).has_value() ? "Ok" : "Err");
 }

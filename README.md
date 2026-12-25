@@ -20,8 +20,8 @@ Result<Config, std::string> load(std::string_view text) {
 }
 
 int port = parse_port(arg)
-               .map([](int p) { return p + 1; })
-               .unwrap_or(8080);
+               .transform([](int p) { return p + 1; })
+               .value_or(8080);
 ```
 
 ## Features
@@ -87,12 +87,12 @@ result = "^1"
   because they are C++ keywords.
 - On a temporary (or `std::move(r)`) methods move the payload out; on a named `Result` they pass
   it by reference and leave the `Result` unchanged. `r.as_ref()` borrows explicitly.
-- A failed `unwrap`/`expect` panics with Rust's message: by default it throws
+- A failed `value()`/`expect` panics with Rust's message: by default it throws
   `result::BadResultAccess`, or prints and aborts without exceptions (`RESULT_NO_EXCEPTIONS`).
   `result::set_panic_handler` installs your own.
-- Members that only copy, move or compare payloads (`ok`, `unwrap_or`, `and_`, `==`, the
+- Members that only copy, move or compare payloads (`ok`, `value_or`, `and_`, `==`, the
   constructors, ...) are `noexcept` whenever those operations are, so `Result<int, Code>` and
-  `Option<int>` never throw. Members that can panic (`unwrap`, `expect`, `operator*`, ...) are
+  `Option<int>` never throw. Members that can panic (`value`, `expect`, `operator*`, ...) are
   never `noexcept`, as a panic throws.
 - `#define RESULT_NO_FORMAT` leaves `<format>` out, which cuts the include cost by about a third
   (not with `<result/error.hpp>`).
@@ -141,9 +141,9 @@ Each is one small program; run it with `cx run --example <name>`.
 
 | Example | Shows |
 | --- | --- |
-| `basics` | `Ok`, `Err`, `is_ok`, `unwrap`, `unwrap_or` |
+| `basics` | `Ok`, `Err`, `has_value`, `value`, `value_or`, `error` |
 | `divide` | a function that can fail, and `match` |
-| `map` | `map`, `map_err`, `map_or` |
+| `map` | `transform`, `transform_error`, `map_or` |
 | `and_then` | chaining steps that can fail |
 | `try` | `RESULT_TRY_ASSIGN`, Rust's `?` |
 | `void_result` | `Result<void, E>` |
@@ -201,7 +201,7 @@ share of inputs that fail. Lower is better; differences under about 5% are noise
 
 | Benchmark | 0% fail | 1% fail | 50% fail |
 | --- | --- | --- | --- |
-| `Option`: `filter`, `map`, `unwrap_or` | 2.9 / 3.0 | 3.0 / 2.9 | 2.2 / 2.2 |
+| `Option`: `filter`, `transform`, `value_or` | 2.9 / 3.0 | 3.0 / 2.9 | 2.2 / 2.2 |
 | `std::optional`: `and_then`, `transform`, `value_or` (C++23) | 2.9 / 2.9 | 2.9 / 2.8 | 2.2 / 2.1 |
 | `std::optional`, the same by hand | 2.9 / 2.8 | 3.0 / 2.7 | 2.1 / 1.9 |
 | `RESULT_TRY_ASSIGN` on `std::expected` (C++23) | 5.5 / 5.1 | 5.8 / 5.2 | 3.3 / 3.0 |
@@ -231,7 +231,7 @@ share of inputs that fail. Lower is better; differences under about 5% are noise
 memory, about 45% less time.
 
 **Generated code** (`benches/codegen.cpp`, `cx asm benches/codegen.cpp <function> --release`):
-`unwrap()` on an `Ok` takes 0.69 / 0.69 ns, a `map`/`and_then`/`map_err` chain 0.71 / 1.13 ns, and
+`value()` on an `Ok` takes 0.69 / 0.69 ns, a `transform`/`and_then`/`transform_error` chain 0.71 / 1.13 ns, and
 two `RESULT_TRY_ASSIGN` steps 1.38 / 1.60 ns. The same two steps written by hand take 2.85 / 1.60
 ns. Clang compiles both into the same instructions. GCC turns the hand-written second check into
 a branch, which the benchmark's one-in-eight failures make mispredict, and `RESULT_TRY_ASSIGN`'s

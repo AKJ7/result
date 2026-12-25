@@ -32,26 +32,26 @@ Result<int, Error> check_age(int age) {
 
 // Every field checked; every problem reported.
 Result<User, std::vector<Error>> make_user(const std::string& name, int age) {
-    return result::zip_all(check_name(name), check_age(age)).map([](std::tuple<std::string, int> t) {
+    return result::zip_all(check_name(name), check_age(age)).transform([](std::tuple<std::string, int> t) {
         return User{std::get<0>(t), std::get<1>(t)};
     });
 }
 
 int main() {
     auto ok = make_user("ada", 36);
-    std::printf("%s is %d\n", ok.unwrap().name.c_str(), ok.unwrap().age);
+    std::printf("%s is %d\n", ok.value().name.c_str(), ok.value().age);
 
     auto bad = make_user("", 200);
-    for (const Error& e : bad.unwrap_err()) {
+    for (const Error& e : bad.error()) {
         std::printf("problem: %s\n", e.to_string().c_str());
     }
 
     // A whole list: every bad entry, merged into one Error for the caller.
     const std::vector<int> ages{30, -1, 45, 999};
-    auto all = result::collect_all<std::vector<int>>(ages | std::views::transform(check_age)).map_err(Error::join);
-    std::printf("%s\n", std::format("{}", all.unwrap_err()).c_str());
+    auto all = result::collect_all<std::vector<int>>(ages | std::views::transform(check_age)).transform_error(Error::join);
+    std::printf("%s\n", std::format("{}", all.error()).c_str());
 
     // At most one error, for input that could have thousands.
     auto first = result::collect_all<std::vector<int>>(ages | std::views::transform(check_age), 1);
-    std::printf("first problem only: %zu error\n", first.unwrap_err().size());
+    std::printf("first problem only: %zu error\n", first.error().size());
 }

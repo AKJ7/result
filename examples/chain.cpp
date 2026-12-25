@@ -1,4 +1,4 @@
-// A pipeline of combinators: map, and_then, or_else, inspect_err, map_or.
+// A pipeline of combinators: transform, and_then, or_else, inspect_err, map_or.
 //
 //   cx run --example chain
 
@@ -44,7 +44,7 @@ std::string process(const std::string& input) {
             return e.ends_with("is odd") ? Result<int, std::string>(Ok(1)) : Result<int, std::string>(Err(e));
         })
         .inspect_err([&](const std::string& e) { std::printf("  (%s rejected: %s)\n", input.c_str(), e.c_str()); })
-        .map([](int x) { return x * 10; })
+        .transform([](int x) { return x * 10; })
         .map_or(std::string("n/a"), [](int x) { return std::to_string(x); });
 }
 

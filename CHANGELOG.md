@@ -49,6 +49,10 @@
 
 ### Changed
 
+- The README, the docs, the examples and the benchmarks use `std::expected`'s and
+  `std::optional`'s names where the library has them (`value()`, `error()`, `has_value()`,
+  `value_or()`, `transform()`, `transform_error()`); Rust's names still work. The `codegen`
+  benchmark's `unwrap_ok` and `BM_UnwrapOk` are now `value_ok` and `BM_ValueOk`.
 - Including `<result/result.hpp>` costs about a quarter more preprocessed code (the new members).
 - `import result;` needs GCC 15, or Clang 20 or newer: GCC 14's module support can't build the
   module (a missing guard variable at link time, and an internal compiler error on the

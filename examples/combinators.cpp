@@ -72,16 +72,16 @@ int main() {
     for (int id : {2, 7}) {
         Result<std::string, Error> name =
             Result<int, Error>(Ok(id)).and_then_some(find, [](int missing) { return result::fail("no user {}", missing); });
-        std::printf("user %d: %s\n", id, name.is_ok() ? name.unwrap().c_str() : name.unwrap_err().to_string().c_str());
+        std::printf("user %d: %s\n", id, name.has_value() ? name.value().c_str() : name.error().to_string().c_str());
     }
 
     // The first candidate that works, or why each one didn't.
     const std::vector<std::string> candidates{"", "x", "api:9000"};
-    auto first = result::first_ok(candidates | std::views::transform(parse)).map_err(Error::join);
-    std::printf("first: %s\n", first.is_ok() ? first.unwrap().name.c_str() : first.unwrap_err().to_string().c_str());
+    auto first = result::first_ok(candidates | std::views::transform(parse)).transform_error(Error::join);
+    std::printf("first: %s\n", first.has_value() ? first.value().name.c_str() : first.error().to_string().c_str());
 
     // <filesystem>'s std::error_code& out-parameter, as a Result.
     auto size = result::with_ec([](auto& ec) { return std::filesystem::file_size("/no/such/file", ec); })
                     .context("could not read the size");
-    std::printf("size: %s\n", size.unwrap_err().to_string().c_str());
+    std::printf("size: %s\n", size.error().to_string().c_str());
 }

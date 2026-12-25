@@ -34,8 +34,8 @@ int main() {
     std::printf("%s\n", std::format("{}", load("a.toml", "8080")).c_str()); // Ok(8080)
 
     auto bad = load("b.toml", "0");
-    std::printf("%s\n", std::format("{}", bad.unwrap_err()).c_str()); // failed to load `b.toml`: port 0 ...
-    std::printf("%s\n", std::format("{:#}", bad.unwrap_err()).c_str()); // one message per line
+    std::printf("%s\n", std::format("{}", bad.error()).c_str()); // failed to load `b.toml`: port 0 ...
+    std::printf("%s\n", std::format("{:#}", bad.error()).c_str()); // one message per line
 
     // Every error at once, merged into one Error.
     const std::vector<std::string> ports{"80", "x", "0"};
@@ -43,6 +43,6 @@ int main() {
     for (const auto& p : ports) {
         parsed.push_back(parse_port(p));
     }
-    auto all = result::collect_all<std::vector<int>>(parsed).map_err(Error::join);
-    std::printf("%s\n", all.unwrap_err().to_string().c_str());
+    auto all = result::collect_all<std::vector<int>>(parsed).transform_error(Error::join);
+    std::printf("%s\n", all.error().to_string().c_str());
 }

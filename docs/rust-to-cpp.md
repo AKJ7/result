@@ -12,7 +12,7 @@ anyhow-style error type (`<result/error.hpp>`, see [below](#error-handling-like-
   `Result<int, int>` is unambiguous.
 - **`self` is a value category.** Where Rust consumes `self`, C++ has overloads: on an rvalue (a
   temporary or `std::move(r)`) the payload is moved out; on an lvalue it is passed by reference or
-  copied and `r` is unchanged. `unwrap()` on an lvalue returns a reference into `r`.
+  copied and `r` is unchanged. `value()` on an lvalue returns a reference into `r`.
 - **`ok()` and `err()` return `std::optional`.** For references,
   `std::optional<std::reference_wrapper<T>>` (`std::optional<T&>` from C++26). It converts to
   `result::Option` (below), which has all of Rust's `Option` methods.
@@ -29,23 +29,23 @@ anyhow-style error type (`<result/error.hpp>`, see [below](#error-handling-like-
 
 | Rust | C++ | Notes |
 | --- | --- | --- |
-| `is_ok()`, `is_err()` | same | |
+| `is_ok()`, `is_err()` | `has_value()` (or `if (r)`), `!r.has_value()` | Rust's names work too |
 | `is_ok_and(f)`, `is_err_and(f)` | same | `f` gets the payload by reference (lvalue) or moved (rvalue) |
 | `ok()`, `err()` | same | return `std::optional` |
 | `as_ref()`, `as_mut()` | same | `Result<const T&, const E&>`, `Result<T&, E&>`; deleted on rvalues |
 | `as_deref()`, `as_deref_mut()` | same | through `result::deref_traits`: pointers and smart pointers, `std::optional`, `std::string` → `std::string_view`, `std::vector`/`std::array` → `std::span` |
-| `map(f)`, `map_err(f)` | same | `f` may return `void`, or a reference (kept on lvalues); pointers to members work |
+| `map(f)`, `map_err(f)` | `transform(f)`, `transform_error(f)` | Rust's names work too. `f` may return `void`, or a reference (kept on lvalues); pointers to members work |
 | `map_or(d, f)`, `map_or_else(d, f)`, `map_or_default(f)` | same | `map_or_else` takes the `Err` function first, as in Rust |
 | `inspect(f)`, `inspect_err(f)` | same | `f` gets a `const&` |
 | `iter()`, `iter_mut()` | same | `result::Iter<T>`, `result::IterMut<T>`: views of 0 or 1 element |
 | `into_iter()` | same | `result::IntoIter<T>`, owning |
-| `expect(msg)`, `unwrap()` | same | |
+| `expect(msg)`, `unwrap()` | `expect(msg)`, `value()` | `unwrap()` works too |
 | `unwrap_or_default()` | same | `T{}` |
-| `expect_err(msg)`, `unwrap_err()` | same | |
+| `expect_err(msg)`, `unwrap_err()` | `expect_err(msg)`, `error()` | `unwrap_err()` works too; `error()` on an `Ok` panics |
 | `into_ok()`, `into_err()` (nightly) | same | only when the other side is `result::Infallible` |
 | `and(r)`, `or(r)` | `and_(r)`, `or_(r)` | `and`/`or` are C++ keywords |
-| `and_then(f)`, `or_else(f)` | same | `f` must keep the error (value) type; convert with `map_err` first |
-| `unwrap_or(d)`, `unwrap_or_else(f)` | same | |
+| `and_then(f)`, `or_else(f)` | same | `f` must keep the error (value) type; convert with `transform_error` first |
+| `unwrap_or(d)`, `unwrap_or_else(f)` | `value_or(d)`, `unwrap_or_else(f)` | `unwrap_or(d)` works too |
 | `unwrap_unchecked()`, `unwrap_err_unchecked()` | same | checked (a panic) in builds without `NDEBUG` |
 | `copied()`, `cloned()` | same | on `Result<T&, E>`; `copied` needs a trivially copyable `T` |
 | `transpose()` | same | the inverse is the free function `result::transpose(opt)` |
@@ -163,10 +163,10 @@ rules as `Result` (value categories, panics, `Debug`). `Some(x)` makes one, `Non
 
 | Rust | C++ | Notes |
 | --- | --- | --- |
-| `is_some()`, `is_none()`, `is_some_and(f)`, `is_none_or(f)` | same | |
+| `is_some()`, `is_none()`, `is_some_and(f)`, `is_none_or(f)` | `has_value()` (or `if (o)`), `!o.has_value()`, `is_some_and(f)`, `is_none_or(f)` | `is_some()` and `is_none()` work too |
 | `as_ref()`, `as_mut()`, `as_deref()`, `as_deref_mut()` | same | |
-| `expect(msg)`, `unwrap()`, `unwrap_or(d)`, `unwrap_or_else(f)`, `unwrap_or_default()`, `unwrap_unchecked()` | same | `expect`'s message is the whole panic message, as in Rust |
-| `map(f)`, `inspect(f)`, `map_or(d, f)`, `map_or_else(d, f)`, `map_or_default(f)` | same | `map` with a `void` function gives `Option<Unit>` |
+| `expect(msg)`, `unwrap()`, `unwrap_or(d)`, `unwrap_or_else(f)`, `unwrap_or_default()`, `unwrap_unchecked()` | `expect(msg)`, `value()`, `value_or(d)`, `unwrap_or_else(f)`, `unwrap_or_default()`, `unwrap_unchecked()` | `unwrap()` and `unwrap_or(d)` work too; `expect`'s message is the whole panic message, as in Rust |
+| `map(f)`, `inspect(f)`, `map_or(d, f)`, `map_or_else(d, f)`, `map_or_default(f)` | `transform(f)`, `inspect(f)`, `map_or(d, f)`, `map_or_else(d, f)`, `map_or_default(f)` | `map(f)` works too; with a `void` function it gives `Option<Unit>` |
 | `ok_or(e)`, `ok_or_else(f)` | same | return a `Result` |
 | `and(o)`, `or(o)`, `xor(o)` | `and_(o)`, `or_(o)`, `xor_(o)` | C++ keywords |
 | `and_then(f)`, `or_else(f)`, `filter(p)` | same | |

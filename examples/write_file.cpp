@@ -58,10 +58,10 @@ int main() {
     const fs::path file = fs::temp_directory_path() / "result-write-file-example.txt";
 
     auto ok = write_file(file, "hello\n");
-    std::printf("first write: %s\n", ok.is_ok() ? "ok" : ok.unwrap_err().to_string().c_str());
+    std::printf("first write: %s\n", ok.has_value() ? "ok" : ok.error().to_string().c_str());
 
     auto full = write_file(file, "a longer text\n", true);
-    std::printf("second write: %s\n", full.is_ok() ? "ok" : full.unwrap_err().to_string().c_str());
+    std::printf("second write: %s\n", full.has_value() ? "ok" : full.error().to_string().c_str());
     std::printf("temporary file left behind: %s\n", fs::exists(fs::path(file) += ".tmp") ? "yes" : "no");
 
     std::error_code ignored;
