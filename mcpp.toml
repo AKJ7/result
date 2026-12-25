@@ -1,0 +1,37 @@
+# mcpp manifest of `result`: the library as the module `result` (modules/result.cppm, which
+# consumers `import`) and the headers under include/, which they can also `#include`.
+#
+#   mcpp build      build the module
+#   mcpp test       build and run tests/*.cpp, each its own GoogleTest program
+#
+# A consumer depends on it with `akj7.result = { git = "https://github.com/AKJ7/result", tag = "v<version>" }`
+# (or `path`), then writes `import result;`, followed by `#include <result/macros.hpp>` for the macros.
+# The version must match cx.toml's: scripts/release.sh checks it.
+
+[package]
+namespace     = "akj7"
+name          = "result"
+version       = "1.2.0"
+standard      = "c++20"
+description   = "Rust's Result<T, E> for C++20: every method of std::result::Result, plus std::expected interop and a portable ? operator"
+license       = "MIT"
+license_files = ["LICENSE"]
+authors       = ["AKJ7"]
+repo          = "https://github.com/AKJ7/result"
+
+[targets.result]
+kind = "lib"
+
+[lib]
+path = "modules/result.cppm"
+
+[build]
+sources      = ["modules/result.cppm"]
+include_dirs = ["include"]
+
+[dev-dependencies]
+compat.gtest = "1.15.2"
+
+# Only the top level: tests/headers and tests/debuggers are driven by scripts/.
+[test]
+discover = ["tests/*.cpp"]

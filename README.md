@@ -4,7 +4,8 @@ Rust's [`std::result::Result<T, E>`](https://doc.rust-lang.org/std/result/enum.R
 for C++20: every method with the same meaning, a portable `?` operator, collecting ranges,
 `std::format` support, and conversions to and from `std::expected`, exceptions and error codes.
 Also Rust's `Option<T>`, and an error type with context in the style of anyhow.
-Header-only, built with cx, no dependencies.
+Header-only and without dependencies; built with cx, and usable from CMake, Conan, vcpkg, xmake
+and mcpp.
 
 ```cpp
 #include <result/result.hpp>
@@ -97,6 +98,20 @@ result = "^1"
   (not with `<result/error.hpp>`).
 - Coming from `std::expected`? Read `docs/from-expected.md`.
 
+### Without cx
+
+The library is header-only: any build that puts `include/` on the include path and compiles as
+C++20 can use it. The repository also carries the configuration of other build systems, each
+described in `docs/build-systems.md`:
+
+| Build system | Use it with |
+| --- | --- |
+| CMake 3.23+ | `find_package(result CONFIG REQUIRED)`, `FetchContent` or `add_subdirectory`; link `result::result` |
+| Conan 2 | `conan create .`, then `requires("result/1.2.0")` |
+| vcpkg | `vcpkg install result --overlay-ports=<checkout>/ports` |
+| xmake | `includes("<checkout>")` and `add_deps("result")` |
+| mcpp | `akj7.result = { git = "https://github.com/AKJ7/result", tag = "<tag>" }`, then `import result;` |
+
 ## Compilers, debuggers and modules
 
 - **Compilers:** CI tests every change with GCC 13 and 14, Clang 18 and 20 (with libstdc++) and
@@ -116,9 +131,9 @@ result = "^1"
   `std::string_view m = make_error().message();`.
 - **Modules:** `modules/result.cppm` is the library as `import result;` (GCC 15 or Clang 20 and
   newer; GCC 14's experimental module support can't build it). Add it to your build as
-  a module interface unit (with cx, copy it into your package's `src/`), and include
-  `<result/macros.hpp>` after the import for the macros (and `<coroutine>` before it for
-  `co_await`).
+  a module interface unit (with cx, copy it into your package's `src/`; with mcpp, it is the
+  package; with CMake, see `docs/build-systems.md`), and include `<result/macros.hpp>` after the
+  import for the macros (and `<coroutine>` before it for `co_await`).
 
 ## Examples
 
@@ -237,4 +252,13 @@ $ scripts/check-headers.sh         # each header alone, no exceptions/RTTI/forma
 $ scripts/check-debuggers.sh       # the GDB printers
 $ scripts/check-module.sh          # import result;
 $ scripts/release.sh               # every check before a release; --publish to publish
+```
+
+The other builds run the same tests:
+
+```console
+$ cmake -B build && cmake --build build && ctest --test-dir build
+$ xmake f --tests=y && xmake && xmake test
+$ mcpp test
+$ conan create .                   # the package, and test_package/ against it
 ```

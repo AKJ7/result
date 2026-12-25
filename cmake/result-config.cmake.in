@@ -1,0 +1,8 @@
+@PACKAGE_INIT@
+
+include("${CMAKE_CURRENT_LIST_DIR}/result-targets.cmake")
+
+# The C++20 module interface unit, to add to your own build: `import result;`.
+set_and_check(result_MODULE_INTERFACE "@PACKAGE_RESULT_DATA_DIR@/modules/result.cppm")
+
+check_required_components(result)

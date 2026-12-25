@@ -31,6 +31,21 @@
 - `Error::with_note(note)` and `Error::notes()`: a related problem that isn't the error's cause.
   `{}` prints notes in parentheses after the chain, and `{:#}` under "Notes:".
 - A `tsan` profile (`cx test --profile tsan`) runs the tests under ThreadSanitizer.
+- Builds without cx, described in `docs/build-systems.md`:
+  - CMake (3.23+): the target `result::result`, an install with a CMake package
+    (`find_package(result)`, which also sets `result_MODULE_INTERFACE` to the installed
+    `result.cppm`), and the tests, examples and benchmarks;
+  - a Conan 2 recipe (`conanfile.py`, with `test_package/`);
+  - a vcpkg overlay port (`ports/result/`), and a `vcpkg.json` that provides the test
+    dependencies to the CMake build;
+  - xmake (`xmake.lua`): the target `result`, its install, and the tests, examples and
+    benchmarks;
+  - mcpp (`mcpp.toml`): the package `akj7.result`, which is the module (`import result;`) and
+    exports the headers, and its tests.
+
+  The installed packages also contain the module interface unit and the GDB, LLDB and natvis
+  support, under `share/result/`. CMake, Conan and xmake read the version from `cx.toml`;
+  `scripts/release.sh` checks that the vcpkg and mcpp manifests state the same one.
 
 ### Changed
 

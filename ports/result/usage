@@ -1,0 +1,6 @@
+result provides CMake targets:
+
+  find_package(result CONFIG REQUIRED)
+  target_link_libraries(main PRIVATE result::result)
+
+The C++20 module interface unit (import result;) is at ${result_MODULE_INTERFACE}.
