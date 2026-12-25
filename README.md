@@ -124,8 +124,8 @@ described in `docs/build-systems.md`:
   Apple Clang (with libc++), in C++20 and C++23, with AddressSanitizer and UBSan, and the
   maintainer's machine adds GCC 15 and Clang 21. GCC 13 and Clang 18 are the oldest supported. The
   `std::expected` interop needs C++23 and a standard library that has it (not Clang 18 with
-  libstdc++). MSVC isn't verified yet: CI builds with it, but cx 1.5.0 compiles the tests as
-  C++17 there.
+  libstdc++). MSVC isn't verified yet: CI builds and tests with it, but its job may still
+  fail.
 - **`RESULT_TRY`**, the expression form of `?`, needs GCC or Clang; elsewhere it is a compile
   error that names `RESULT_TRY_ASSIGN`, `RESULT_TRY_VOID` and `co_await`, which work everywhere.
 - **Debuggers:** `tools/gdb/result_printers.py`, `tools/lldb/result_formatters.py` and

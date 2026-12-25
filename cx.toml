@@ -10,10 +10,13 @@ cx-version = "1.4"
 include = ["CHANGELOG.md"]
 exclude = ["docs/**", "consumer/**", "scripts/**", ".github/**"]
 
+# CMAKE_CXX_STANDARD=20: googletest and benchmark ask for C++17, which on MSVC makes cx 1.5.0 add
+# their `-std:c++17` after the package's `-std:c++20` (it only filters GCC's `-std=` spelling).
+# Building them as C++20 gives cx no flag to add. Drop it once cx filters `-std:` too.
 [dev-dependencies]
-googletest = { git = "https://github.com/google/googletest", tag = "v1.17.0", targets = ["GTest::gtest_main"], options = ["INSTALL_GTEST=OFF", "BUILD_GMOCK=OFF"] }
+googletest = { git = "https://github.com/google/googletest", tag = "v1.17.0", targets = ["GTest::gtest_main"], options = ["INSTALL_GTEST=OFF", "BUILD_GMOCK=OFF", "CMAKE_CXX_STANDARD=20"] }
 
-benchmark = { git = "https://github.com/google/benchmark", tag = "v1.10.0", targets = ["benchmark::benchmark"], options = ["BENCHMARK_ENABLE_TESTING=OFF", "BENCHMARK_ENABLE_GTEST_TESTS=OFF", "BENCHMARK_ENABLE_INSTALL=OFF"] }
+benchmark = { git = "https://github.com/google/benchmark", tag = "v1.10.0", targets = ["benchmark::benchmark"], options = ["BENCHMARK_ENABLE_TESTING=OFF", "BENCHMARK_ENABLE_GTEST_TESTS=OFF", "BENCHMARK_ENABLE_INSTALL=OFF", "CMAKE_CXX_STANDARD=20"] }
 
 [[bench]]
 name = "runtime"

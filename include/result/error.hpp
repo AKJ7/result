@@ -33,6 +33,13 @@
  */
 #pragma once
 
+// The library's local names (`R`, `E`, ...) can't know the globals of the file that includes it, so
+// MSVC's C4459 ("declaration hides global declaration") about them is noise.
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4459)
+#endif
+
 #include <cstddef>
 #include <cstdio>
 #include <iterator>
@@ -514,12 +521,11 @@ struct termination<BasicError<Kind>> {
     static int report(const BasicError<Kind>& e) {
         const std::string text = "Error: " + e.to_pretty_string() + "\n";
         std::fputs(text.c_str(), stderr);
-        if constexpr (!std::is_void_v<Kind>) {
-            if constexpr (detail::has_exit_code_of<Kind>) {
-                return static_cast<int>(exit_code_of(e.kind()));
-            }
+        if constexpr (!std::is_void_v<Kind> && detail::has_exit_code_of<Kind>) {
+            return static_cast<int>(exit_code_of(e.kind()));
+        } else {
+            return 1;
         }
-        return 1;
     }
 };
 
@@ -614,3 +620,7 @@ private:
     bool pretty_ = false;
 };
 /// @endcond
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif

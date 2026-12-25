@@ -171,7 +171,7 @@ TEST(Retry, CallsOnRetryAndBackoffWithTheRightCounts) {
         .on_retry = [&](const std::string& e, unsigned left) { retries.emplace_back(e, left); },
     });
     EXPECT_EQ(r, Err(std::string("c")));
-    EXPECT_EQ(retries, (std::vector<std::pair<std::string, unsigned>>{{"a", 2}, {"b", 1}}));
+    EXPECT_EQ(retries, (std::vector<std::pair<std::string, unsigned>>{{"a", 2U}, {"b", 1U}}));
     EXPECT_EQ(waits, (std::vector<unsigned>{1, 2}));
 }
 

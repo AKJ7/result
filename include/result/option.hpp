@@ -26,6 +26,13 @@
  */
 #pragma once
 
+// The library's local names (`R`, `E`, ...) can't know the globals of the file that includes it, so
+// MSVC's C4459 ("declaration hides global declaration") about them is noise.
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4459)
+#endif
+
 #include <compare>
 #include <concepts>
 #include <cstddef>
@@ -1801,4 +1808,8 @@ inline constexpr std::range_format std::format_kind<result::Option<T>> = std::ra
 
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic pop
+#endif
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
 #endif

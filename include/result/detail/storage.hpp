@@ -185,7 +185,7 @@ template <class E, class Arg>
  * @param args nothing for `void`, one lvalue for a reference, constructor arguments otherwise.
  */
 template <class T, class... Args>
-constexpr void construct_payload(stored_t<T>* where, Args&&... args) noexcept(
+constexpr void construct_payload(stored_t<T>* where, [[maybe_unused]] Args&&... args) noexcept(
     std::is_void_v<T> || std::is_reference_v<T> || std::is_nothrow_constructible_v<stored_t<T>, Args&&...>) {
     if constexpr (std::is_void_v<T>) {
         std::construct_at(where);

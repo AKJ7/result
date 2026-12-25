@@ -30,6 +30,13 @@
  */
 #pragma once
 
+// The library's local names (`R`, `E`, ...) can't know the globals of the file that includes it, so
+// MSVC's C4459 ("declaration hides global declaration") about them is noise.
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4459)
+#endif
+
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -135,7 +142,7 @@ struct InspectErrOp {
 
 /** @brief Whether a memoised value of type `R` is kept: an `Ok` or a `Some`, or any value of another type. */
 template <class R>
-[[nodiscard]] constexpr bool memo_keeps(const R& r) noexcept {
+[[nodiscard]] constexpr bool memo_keeps([[maybe_unused]] const R& r) noexcept {
     if constexpr (result_type<R>) {
         return r.is_ok();
     } else if constexpr (option_type<R>) {
@@ -325,7 +332,7 @@ private:
         }
     }
 
-    static view_type view(const R& r) noexcept {
+    static view_type view([[maybe_unused]] const R& r) noexcept {
         if constexpr (std::is_same_v<view_type, const R&>) {
             return r;
         } else if constexpr (detail::result_type<R>) {
@@ -598,10 +605,10 @@ public:
         using D = std::decay_t<F>;
         if constexpr (fits<D>) {
             ::new (static_cast<void*>(buffer_)) D(std::forward<F>(f));
-            vtable_ = &inline_vtable<D>;
+            vtable_ = vtable_for<Inline<D>>();
         } else {
             ::new (static_cast<void*>(buffer_)) D*(new D(std::forward<F>(f)));
-            vtable_ = &heap_vtable<D>;
+            vtable_ = vtable_for<Heap<D>>();
         }
     }
 
@@ -655,23 +662,35 @@ private:
         void (*destroy)(void*) noexcept;
     };
 
+    // The operations on a callable stored in the buffer. Named functions and a function-local table,
+    // rather than a variable template holding lambdas: MSVC zero-initializes that one (C4268).
     template <class D>
-    static constexpr VTable inline_vtable{
-        [](void* p) -> R { return std::invoke(*std::launder(static_cast<D*>(p))); },
-        [](void* from, void* to) noexcept {
-            D* src = std::launder(static_cast<D*>(from));
+    struct Inline {
+        static D* get(void* p) noexcept { return std::launder(static_cast<D*>(p)); }
+        static R call(void* p) { return std::invoke(*get(p)); }
+        static void move(void* from, void* to) noexcept {
+            D* src = get(from);
             ::new (to) D(std::move(*src));
-            src->~D();
-        },
-        [](void* p) noexcept { std::launder(static_cast<D*>(p))->~D(); },
+            destroy(src);
+        }
+        // std::destroy_at rather than `p->~D()`, which MSVC rejects (C2300) when D is a captureless lambda.
+        static void destroy(void* p) noexcept { std::destroy_at(get(p)); }
     };
 
+    // The same on a callable on the heap, whose pointer is in the buffer.
     template <class D>
-    static constexpr VTable heap_vtable{
-        [](void* p) -> R { return std::invoke(**std::launder(static_cast<D**>(p))); },
-        [](void* from, void* to) noexcept { ::new (to) D*(*std::launder(static_cast<D**>(from))); },
-        [](void* p) noexcept { delete *std::launder(static_cast<D**>(p)); },
+    struct Heap {
+        static D* get(void* p) noexcept { return *std::launder(static_cast<D**>(p)); }
+        static R call(void* p) { return std::invoke(*get(p)); }
+        static void move(void* from, void* to) noexcept { ::new (to) D*(get(from)); }
+        static void destroy(void* p) noexcept { delete get(p); }
     };
+
+    template <class Ops>
+    static const VTable* vtable_for() noexcept {
+        static constexpr VTable table{&Ops::call, &Ops::move, &Ops::destroy};
+        return &table;
+    }
 
     void destroy() noexcept {
         if (vtable_ != nullptr) {
@@ -738,3 +757,7 @@ template <class Errors = void, class... L>
 }
 
 } // namespace result
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif

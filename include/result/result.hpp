@@ -22,6 +22,13 @@
  */
 #pragma once
 
+// The library's local names (`R`, `E`, ...) can't know the globals of the file that includes it, so
+// MSVC's C4459 ("declaration hides global declaration") about them is noise.
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4459)
+#endif
+
 #include <version>
 
 #include <algorithm>
@@ -337,7 +344,7 @@ using made_error_arg_t = decltype(untag(std::declval<made_error_t<Make, Arg>>())
 
 /** @brief Calls an error maker (see `made_error_t`) and builds an `Err` of a `R` from what it makes. */
 template <class R, class Make, class... Value>
-[[nodiscard]] constexpr R make_error_result(Make&& make, Value&&... value) {
+[[nodiscard]] constexpr R make_error_result(Make&& make, [[maybe_unused]] Value&&... value) {
     if constexpr (sizeof...(Value) == 1 && std::is_invocable_v<Make, Value&&...>) {
         return R(err_ref(untag(std::invoke(std::forward<Make>(make), std::forward<Value>(value)...))));
     } else if constexpr (std::is_invocable_v<Make>) {
@@ -2543,9 +2550,7 @@ private:
     constexpr void destroy() noexcept {
         if constexpr (niche_) {
             std::destroy_at(std::addressof(err_));
-            return;
-        }
-        if (is_ok()) {
+        } else if (is_ok()) {
             std::destroy_at(std::addressof(val_));
         } else {
             std::destroy_at(std::addressof(err_));
@@ -2775,7 +2780,7 @@ private:
     }
 
     template <class Self, class Fn>
-    static constexpr decltype(auto) call_with_value(Self&& self, Fn&& f) {
+    static constexpr decltype(auto) call_with_value([[maybe_unused]] Self&& self, Fn&& f) {
         if constexpr (std::is_void_v<T>) {
             return std::invoke(std::forward<Fn>(f));
         } else {
@@ -2996,7 +3001,7 @@ private:
                           "recover<X>: the function must accept a const X&, or nothing");
             return recover_impl(
                 std::forward<Self>(self), [](const auto& e) { return static_cast<bool>(e.template is<X>()); },
-                [&f](const auto& e) -> decltype(auto) {
+                [&f]([[maybe_unused]] const auto& e) -> decltype(auto) {
                     if constexpr (with_original) {
                         return std::invoke(std::forward<Fn>(f), *e.template downcast<X>());
                     } else {
@@ -3331,7 +3336,7 @@ struct std::formatter<result::Result<T, E>, char> {
 
 private:
     template <class X>
-    void append_with_spec(std::string& text, const X& x) const {
+    void append_with_spec([[maybe_unused]] std::string& text, [[maybe_unused]] const X& x) const {
         if constexpr (result::detail::std_formattable<X>) {
             std::string fmt = "{:";
             fmt += spec_;
@@ -3424,3 +3429,7 @@ inline constexpr std::range_format std::format_kind<result::Result<T, E>> = std:
 #endif
 
 #include "macros.hpp"
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif

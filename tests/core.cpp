@@ -83,7 +83,7 @@ TEST(Core, ReferencePayloadsRebind) {
 TEST(Core, InPlace) {
     Result<std::mutex, int> m(result::in_place_ok);
     EXPECT_TRUE(m.is_ok());
-    Result<int, std::string> e(result::in_place_err, 3, 'x');
+    Result<int, std::string> e(result::in_place_err, std::size_t{3}, 'x');
     EXPECT_EQ(e.unwrap_err(), "xxx");
     Result<NoDefault, int> n(result::in_place_ok, 7);
     EXPECT_EQ(n.unwrap().value, 7);

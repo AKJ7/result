@@ -30,6 +30,13 @@
  */
 #pragma once
 
+// The library's local names (`R`, `E`, ...) can't know the globals of the file that includes it, so
+// MSVC's C4459 ("declaration hides global declaration") about them is noise.
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4459)
+#endif
+
 #include <coroutine>
 #include <cstddef>
 #include <cstdlib>
@@ -256,8 +263,12 @@ public:
     TryReturn& operator=(TryReturn&&) = delete;
     ~TryReturn() = default;
 
-    /** @brief The coroutine's result; rethrows an exception that left the coroutine. */
-    operator Ret() && { // NOLINT(google-explicit-constructor)
+    /**
+     * @brief The coroutine's result, moved out; rethrows an exception that left the coroutine.
+     *
+     * Not `&&`-qualified: MSVC converts the return object as an lvalue.
+     */
+    operator Ret() { // NOLINT(google-explicit-constructor)
         if (exception_) {
             std::rethrow_exception(exception_);
         }
@@ -425,3 +436,7 @@ struct std::coroutine_traits<result::Option<T>, Args...> {
     using promise_type = result::detail::TryPromise<result::Option<T>>;
 };
 /// @endcond
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif

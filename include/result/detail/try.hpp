@@ -80,7 +80,7 @@ struct try_traits<std::expected<T, E>> {
 
     /** @brief The value, moved out (copied from a `const` operand). */
     template <class X>
-    static constexpr auto continue_value(X&& e) noexcept(std::is_void_v<T> || nothrow_value<X>()) {
+    static constexpr auto continue_value([[maybe_unused]] X&& e) noexcept(std::is_void_v<T> || nothrow_value<X>()) {
         if constexpr (std::is_void_v<T>) {
             return;
         } else {

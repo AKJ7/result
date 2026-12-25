@@ -71,11 +71,21 @@
 - `import result;` needs GCC 15, or Clang 20 or newer: GCC 14's module support can't build the
   module (a missing guard variable at link time, and an internal compiler error on the
   workaround). CI checks the module with Clang 20.
-- Windows (MSVC) runs in CI, but its job may fail: cx 1.5.0 compiles the tests as C++17 on MSVC,
-  because googletest's `-std:c++17` follows the package's `-std:c++20`.
+- Windows (MSVC) runs in CI, but its job may fail. The tests now compile as C++20 there: cx 1.5.0
+  added googletest's `-std:c++17` after the package's `-std:c++20`, and the test dependencies are
+  now built as C++20 so that it has nothing to add.
 
 ### Fixed
 
+- MSVC warnings at `/W4` in code that includes the library: the headers no longer report C4459
+  when their local names (`R`, `E`, ...) match a global of the including file, and no longer leave
+  parameters unreferenced (C4100) or code unreachable (C4702) in some instantiations.
+  `Warnings::absorb` and the wide formatter of `Diagnosed` no longer cause C4365 (signed/unsigned
+  mismatch) inside the standard library.
+- Coroutines on MSVC: a function returning a `Result`, an `Option` or a `Diagnosed` that used
+  `co_await` didn't compile, as MSVC converts the coroutine's return object as an lvalue.
+- `AnyLazy` on MSVC: holding a lambda without captures didn't compile (C2300), and its table of
+  operations was reported as zero-initialized (C4268).
 - Coroutines on GCC 13 and 14: a `Result` or `Option` coroutine that an exception left crashed
   with a double free, because these compilers free the frame twice. The second free is ignored.
 - Coroutines on Clang 18 and older didn't compile: the frame cache called the sized

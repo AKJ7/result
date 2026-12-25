@@ -30,6 +30,13 @@
  */
 #pragma once
 
+// The library's local names (`R`, `E`, ...) can't know the globals of the file that includes it, so
+// MSVC's C4459 ("declaration hides global declaration") about them is noise.
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4459)
+#endif
+
 #include <coroutine>
 #include <cstddef>
 #include <functional>
@@ -809,7 +816,7 @@ private:
 
     /** @brief `f(value)`, or `f()` for `void`; moves the value out of an rvalue `self`. */
     template <class Self, class F>
-    static constexpr decltype(auto) call_with_value(Self&& self, F&& f) {
+    static constexpr decltype(auto) call_with_value([[maybe_unused]] Self&& self, F&& f) {
         if constexpr (std::is_void_v<T>) {
             return std::invoke(std::forward<F>(f));
         } else {
@@ -1047,7 +1054,7 @@ private:
         if (r.is_ok()) {
             return Absorbed<T, E, W>(std::move(r), {}, 0);
         }
-        return Absorbed<T, E, W>(std::move(r), std::exchange(warnings_, {}), std::exchange(dropped_, 0));
+        return Absorbed<T, E, W>(std::move(r), std::exchange(warnings_, {}), std::exchange(dropped_, std::size_t{0}));
     }
 
     std::vector<W> warnings_;
@@ -1360,12 +1367,20 @@ template <class C, class Errors = void, detail::diagnosed_range Rng>
 
 namespace detail {
 
+/** @brief Appends the ASCII `text` to `out`, a narrow or a wide string. */
+template <class Text>
+void append_ascii(Text& out, std::string_view text) {
+    for (const char c : text) {
+        out.push_back(static_cast<typename Text::value_type>(c));
+    }
+}
+
 /** @brief Appends `" [2 warnings]"` to `out` when `d` has warnings. */
 template <class Text, class D>
 void append_warning_count(Text& out, const D& d) {
     if (d.has_warnings()) {
         const std::string count = " [" + count_warnings(d.warning_count()) + "]";
-        out.append(count.begin(), count.end());
+        append_ascii(out, count);
     }
 }
 
@@ -1479,7 +1494,7 @@ struct std::formatter<result::Diagnosed<T, E, W>, wchar_t> {
                 }
                 if (d.dropped_warnings() != 0) {
                     const std::string more = "\n(" + result::detail::count_warnings(d.dropped_warnings()) + " more)";
-                    text.append(more.begin(), more.end());
+                    result::detail::append_ascii(text, more);
                 }
             }
         } else {
@@ -1517,3 +1532,7 @@ struct std::coroutine_traits<result::Diagnosed<T, E, W>, Args...> {
     using promise_type = result::detail::TryPromise<result::Diagnosed<T, E, W>>;
 };
 /// @endcond
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif

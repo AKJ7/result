@@ -32,6 +32,13 @@
  */
 #pragma once
 
+// The library's local names (`R`, `E`, ...) can't know the globals of the file that includes it, so
+// MSVC's C4459 ("declaration hides global declaration") about them is noise.
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4459)
+#endif
+
 #include <atomic>
 #include <concepts>
 #include <functional>
@@ -73,7 +80,7 @@ concept release_result = std::is_void_v<X> || (result_type<X> && std::is_void_v<
 
 /** @brief The error both failing gives: `merge(use_error, release_error)`, the use error with a note, or the use error alone. */
 template <class E, class G, class Merge>
-[[nodiscard]] constexpr E combine_errors(E&& use_error, G&& release_error, Merge& merge) {
+[[nodiscard]] constexpr E combine_errors(E&& use_error, [[maybe_unused]] G&& release_error, [[maybe_unused]] Merge& merge) {
     if constexpr (!std::is_same_v<Merge, NoMerge>) {
         static_assert(std::is_invocable_r_v<E, Merge&, E&&, E&&>,
                       "merge_errors: merge must take the use error and the release error, and return the error");
@@ -359,3 +366,7 @@ template <class F>
 }
 
 } // namespace result
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif

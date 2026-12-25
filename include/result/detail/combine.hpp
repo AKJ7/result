@@ -36,7 +36,7 @@ using zip_part_t = typename zip_part<R>::type;
 
 /** @brief The value of an `Ok` argument of `zip`, as a tuple of zero or one element. */
 template <class R>
-constexpr zip_part_t<R> zip_value(R&& r) {
+constexpr zip_part_t<R> zip_value([[maybe_unused]] R&& r) {
     if constexpr (std::is_void_v<typename std::remove_cvref_t<R>::value_type>) {
         return {};
     } else {
@@ -247,7 +247,7 @@ namespace detail {
 
 /** @brief Calls a `RESULT_MAIN` function with the arguments it takes: none, or the command line. */
 template <class Fn>
-int run_main(Fn&& f, int argc, char** argv) {
+int run_main(Fn&& f, [[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
     if constexpr (std::is_invocable_v<Fn, std::span<char*>>) {
         return exit_code(std::invoke(std::forward<Fn>(f), std::span<char*>(argv, static_cast<std::size_t>(argc))));
     } else {

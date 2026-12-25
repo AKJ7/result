@@ -93,7 +93,7 @@ TEST(AndAlso, DropsTheCheckValueAndConvertsItsError) {
 
 TEST(AndAlso, LvalueSeesAMutableValueAndIsUnchanged) {
     R r = Ok(1);
-    auto out = r.and_also([](int& x) {
+    auto out = r.and_also([]([[maybe_unused]] int& x) {
         static_assert(std::is_same_v<decltype(x), int&>);
         return Result<void, std::string>(Ok());
     });
