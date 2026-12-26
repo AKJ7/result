@@ -30,6 +30,13 @@
  */
 #pragma once
 
+// The library's local names (`R`, `E`, ...) can't know the globals of the file that includes it, so
+// MSVC's C4459 ("declaration hides global declaration") about them is noise.
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4459)
+#endif
+
 #include <coroutine>
 #include <cstddef>
 #include <cstdlib>
@@ -58,6 +65,18 @@ namespace detail {
 #define RESULT_DETAIL_ASAN 0
 #endif
 /** @endcond */
+
+/**
+ * @brief Frees memory from `::operator new(size)`, with the sized `operator delete` where the
+ * compiler enables it (not Clang 18 and older, by default).
+ */
+inline void free_frame_memory(void* memory, [[maybe_unused]] std::size_t size) noexcept {
+#if defined(__cpp_sized_deallocation)
+    ::operator delete(memory, size);
+#else
+    ::operator delete(memory);
+#endif
+}
 
 /**
  * @brief Recycles the frames of `Result` and `Option` coroutines, per thread.
@@ -119,6 +138,12 @@ public:
      */
     void deallocate(void* frame, std::size_t size) noexcept {
 #if defined(__GNUC__) && !defined(__clang__)
+        // GCC 13 and 14 free the frame twice when an exception leaves the coroutine's body. The
+        // second call names the frame that is still held back, which no other frame can share
+        // (it isn't cached or released yet), so it is ignored.
+        if (frame == deferred_) {
+            return;
+        }
         std::swap(frame, deferred_);
         std::swap(size, deferred_size_);
         if (frame == nullptr) {
@@ -131,7 +156,7 @@ public:
             ++counts_[c];
             return;
         }
-        ::operator delete(frame, rounded(size));
+        free_frame_memory(frame, rounded(size));
     }
 
     /**
@@ -143,13 +168,13 @@ public:
             while (heads_[c] != nullptr) {
                 Node* node = heads_[c];
                 heads_[c] = node->next;
-                ::operator delete(static_cast<void*>(node), (c + 1) * granule);
+                free_frame_memory(static_cast<void*>(node), (c + 1) * granule);
             }
             counts_[c] = per_class;
         }
 #if defined(__GNUC__) && !defined(__clang__)
         if (deferred_ != nullptr) {
-            ::operator delete(deferred_, rounded(deferred_size_));
+            free_frame_memory(deferred_, rounded(deferred_size_));
             deferred_ = nullptr;
         }
 #endif
@@ -238,8 +263,12 @@ public:
     TryReturn& operator=(TryReturn&&) = delete;
     ~TryReturn() = default;
 
-    /** @brief The coroutine's result; rethrows an exception that left the coroutine. */
-    operator Ret() && { // NOLINT(google-explicit-constructor)
+    /**
+     * @brief The coroutine's result, moved out; rethrows an exception that left the coroutine.
+     *
+     * Not `&&`-qualified: MSVC converts the return object as an lvalue.
+     */
+    operator Ret() { // NOLINT(google-explicit-constructor)
         if (exception_) {
             std::rethrow_exception(exception_);
         }
@@ -407,3 +436,7 @@ struct std::coroutine_traits<result::Option<T>, Args...> {
     using promise_type = result::detail::TryPromise<result::Option<T>>;
 };
 /// @endcond
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif

@@ -68,8 +68,11 @@ Result<int, AppError> from_code(Result<int, int> r) {
 }
 
 R throws() {
-    co_await parse("1");
-    throw std::runtime_error("inside");
+    const int x = co_await parse("1");
+    if (x == 1) {
+        throw std::runtime_error("inside");
+    }
+    co_return x;
 }
 
 Result<MoveOnly, int> make_move_only() { return Ok(MoveOnly(3)); }

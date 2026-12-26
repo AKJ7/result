@@ -7,7 +7,8 @@
 #   scripts/release.sh --publish --registry N   publish to a named registry
 #
 # Stops at the first failure. Steps:
-#   1. the working tree is clean, the version is new, and CHANGELOG.md has an entry for it;
+#   1. the working tree is clean, the version is new, CHANGELOG.md has an entry for it, and the
+#      vcpkg and mcpp manifests carry it;
 #   2. the test matrix: GCC and Clang, each in debug, release, asan and cxx23, warnings as errors;
 #   3. the examples build and exit with 0, and the benchmarks build;
 #   4. the consumer project (consumer/) builds and runs;
@@ -32,7 +33,7 @@ while [[ $# -gt 0 ]]; do
         shift
         ;;
     -h | --help)
-        sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
     *)
@@ -56,6 +57,10 @@ step "release $version: checking the working tree"
 [[ -z "$(git status --porcelain)" ]] || fail "the working tree has uncommitted changes"
 ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null || fail "tag v$version exists already: bump the version"
 grep -q "^## \[\?$version\]\?" CHANGELOG.md || fail "CHANGELOG.md has no '## $version' section"
+for manifest in vcpkg.json ports/result/vcpkg.json; do
+    grep -q "\"version\": \"$version\"" "$manifest" || fail "$manifest doesn't have version $version"
+done
+grep -q "^version *= \"$version\"" mcpp.toml || fail "mcpp.toml doesn't have version $version"
 
 for cxx in g++ clang++; do
     for profile in debug release asan cxx23; do

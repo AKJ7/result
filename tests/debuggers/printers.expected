@@ -9,3 +9,7 @@ none = None
 some_ref = Some(7)
 none_ref = None
 error = Error("outer: inner")
+clean = Ok(1)
+warned = Ok(2) [2 warnings] = {"unknown key", "deprecated"}
+failed = Err("bad") [3 warnings] = {"first"}
+collected = Warnings(1 warning) = {"pending"}

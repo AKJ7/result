@@ -60,6 +60,16 @@ compile_commands.json
 # vcpkg
 vcpkg_installed/
 
+# Conan
+test_package/build/
+CMakeUserPresets.json
+
+# xmake
+.xmake/
+
+# mcpp
+mcpp.lock
+
 # debug information files
 *.dwo
 

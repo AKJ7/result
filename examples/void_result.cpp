@@ -20,12 +20,12 @@ Result<void, std::string> save(const std::string& name) {
 }
 
 int main() {
-    if (save("notes.txt").is_ok()) {
+    if (save("notes.txt").has_value()) {
         std::printf("first save worked\n");
     }
     // A Result can't be ignored by accident: discarding one is a compiler warning.
     Result<void, std::string> second = save("");
-    if (second.is_err()) {
-        std::printf("second save failed: %s\n", second.unwrap_err().c_str());
+    if (!second.has_value()) {
+        std::printf("second save failed: %s\n", second.error().c_str());
     }
 }

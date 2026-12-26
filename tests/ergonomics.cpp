@@ -99,13 +99,21 @@ TEST(ExpectedSpellings, SameAsRustNames) {
 template <class R, class Arg>
 concept emplaceable = requires(R r, Arg a) { r.emplace(a); };
 
+/** @brief A value whose constructor is `noexcept` with every standard library, which `emplace` needs. */
+struct Point {
+    int x;
+    int y;
+    constexpr Point(int a, int b) noexcept : x(a), y(b) {}
+    friend constexpr bool operator==(const Point&, const Point&) = default;
+};
+
 TEST(ExpectedSpellings, Emplace) {
-    Result<std::string_view, int> r = Err(1);
-    std::string_view& v = r.emplace("ready");
-    EXPECT_EQ(v, "ready");
-    EXPECT_EQ(r, Ok(std::string_view("ready")));
-    r.emplace("again", 3);
-    EXPECT_EQ(r, Ok(std::string_view("aga")));
+    Result<Point, int> r = Err(1);
+    Point& p = r.emplace(1, 2);
+    EXPECT_EQ(p, Point(1, 2));
+    EXPECT_EQ(r, Ok(Point(1, 2)));
+    r.emplace(3, 4);
+    EXPECT_EQ(r, Ok(Point(3, 4)));
 
     int a = 1;
     int b = 2;

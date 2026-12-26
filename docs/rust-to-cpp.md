@@ -12,7 +12,7 @@ anyhow-style error type (`<result/error.hpp>`, see [below](#error-handling-like-
   `Result<int, int>` is unambiguous.
 - **`self` is a value category.** Where Rust consumes `self`, C++ has overloads: on an rvalue (a
   temporary or `std::move(r)`) the payload is moved out; on an lvalue it is passed by reference or
-  copied and `r` is unchanged. `unwrap()` on an lvalue returns a reference into `r`.
+  copied and `r` is unchanged. `value()` on an lvalue returns a reference into `r`.
 - **`ok()` and `err()` return `std::optional`.** For references,
   `std::optional<std::reference_wrapper<T>>` (`std::optional<T&>` from C++26). It converts to
   `result::Option` (below), which has all of Rust's `Option` methods.
@@ -29,23 +29,23 @@ anyhow-style error type (`<result/error.hpp>`, see [below](#error-handling-like-
 
 | Rust | C++ | Notes |
 | --- | --- | --- |
-| `is_ok()`, `is_err()` | same | |
+| `is_ok()`, `is_err()` | `has_value()` (or `if (r)`), `!r.has_value()` | Rust's names work too |
 | `is_ok_and(f)`, `is_err_and(f)` | same | `f` gets the payload by reference (lvalue) or moved (rvalue) |
 | `ok()`, `err()` | same | return `std::optional` |
 | `as_ref()`, `as_mut()` | same | `Result<const T&, const E&>`, `Result<T&, E&>`; deleted on rvalues |
 | `as_deref()`, `as_deref_mut()` | same | through `result::deref_traits`: pointers and smart pointers, `std::optional`, `std::string` → `std::string_view`, `std::vector`/`std::array` → `std::span` |
-| `map(f)`, `map_err(f)` | same | `f` may return `void`, or a reference (kept on lvalues); pointers to members work |
+| `map(f)`, `map_err(f)` | `transform(f)`, `transform_error(f)` | Rust's names work too. `f` may return `void`, or a reference (kept on lvalues); pointers to members work |
 | `map_or(d, f)`, `map_or_else(d, f)`, `map_or_default(f)` | same | `map_or_else` takes the `Err` function first, as in Rust |
 | `inspect(f)`, `inspect_err(f)` | same | `f` gets a `const&` |
 | `iter()`, `iter_mut()` | same | `result::Iter<T>`, `result::IterMut<T>`: views of 0 or 1 element |
 | `into_iter()` | same | `result::IntoIter<T>`, owning |
-| `expect(msg)`, `unwrap()` | same | |
+| `expect(msg)`, `unwrap()` | `expect(msg)`, `value()` | `unwrap()` works too |
 | `unwrap_or_default()` | same | `T{}` |
-| `expect_err(msg)`, `unwrap_err()` | same | |
+| `expect_err(msg)`, `unwrap_err()` | `expect_err(msg)`, `error()` | `unwrap_err()` works too; `error()` on an `Ok` panics |
 | `into_ok()`, `into_err()` (nightly) | same | only when the other side is `result::Infallible` |
 | `and(r)`, `or(r)` | `and_(r)`, `or_(r)` | `and`/`or` are C++ keywords |
-| `and_then(f)`, `or_else(f)` | same | `f` must keep the error (value) type; convert with `map_err` first |
-| `unwrap_or(d)`, `unwrap_or_else(f)` | same | |
+| `and_then(f)`, `or_else(f)` | same | `f` must keep the error (value) type; convert with `transform_error` first |
+| `unwrap_or(d)`, `unwrap_or_else(f)` | `value_or(d)`, `unwrap_or_else(f)` | `unwrap_or(d)` works too |
 | `unwrap_unchecked()`, `unwrap_err_unchecked()` | same | checked (a panic) in builds without `NDEBUG` |
 | `copied()`, `cloned()` | same | on `Result<T&, E>`; `copied` needs a trivially copyable `T` |
 | `transpose()` | same | the inverse is the free function `result::transpose(opt)` |
@@ -102,6 +102,92 @@ which converts to a `Result` or (C++23) a `std::expected`.
 - C APIs: `result::from_errno(ret)`, `result::from_errno_void(ret)`, `result::from_errc(...)`.
 - `std::optional`: `result::ok_or(opt, e)`, `result::ok_or_else(opt, f)` (Rust's
   `Option::ok_or`).
+- `std::error_code` out-parameters, as in `<filesystem>`: `result::with_ec([&](auto& ec) { ... })`
+  returns `Err(ec)` if the function set it, otherwise `Ok` with what it returned.
+
+### Combinators that replace a hand-written lambda
+
+Each removes a lambda that chains otherwise spell out by hand. They follow `Result`'s rules for
+value categories, `constexpr` and `noexcept`, and convert errors the way `RESULT_TRY` does.
+
+| C++ | What it does |
+| --- | --- |
+| `r.and_also(f)` | `inspect` whose callback can fail: on `Ok(v)`, `f(v)` returns a `Result`; its error is returned, otherwise `Ok(v)` unchanged. Also on `Option` (`f` returns an `Option` or a `bool`) |
+| `r.ensure(pred, make_err)` | `Option::filter` for `Result`: an `Ok` whose value fails `pred` becomes `Err(make_err(v))`, `Err(make_err())` or a ready-made `Err(make_err)`. `make_err` may return `fail(...)` |
+| `r.recover(f)` | every error becomes `f(e)` or `f()`, which returns a `T` (always recovers) or a `Result<T, E>` (may fail again); the chain goes on |
+| `r.recover_if(pred, f)` | the same for the errors that match `pred`; the others pass on untouched, the same object |
+| `r.recover<X>(f)` | for `Result<T, Error>`: the errors converted from an `X` (`e.is<X>()`); `f` gets the original `const X&` |
+| `r.err_into<E2>()`, `result::err_into<E2>` | `map_err(Into::into)`, with `RESULT_TRY`'s conversion; the function object works with `std::expected::transform_error` |
+| `r.merge()` | the value from either side of a `Result<T, T>` (nightly Rust's `into_ok_or_err`) |
+| `r.and_then_some(f, make_err)` | chain a lookup that returns an `Option` or a `std::optional`: `Some(u)` becomes `Ok(u)`, `None` becomes an `Err` from `make_err`, as for `ensure` |
+| `result::try_transform<C>(rng, f)`, `result::try_transform_all<C>(rng, f)` | `collect` (or `collect_all`) over `rng` mapped with `f` |
+| `rng \| result::try_map(f)` | `std::views::transform`, for pipes that end in `collect_to` or `collect_all_to` |
+| `result::first_ok(rng)` | the first `Ok` of a range, read lazily, or `Err` with every error in order; for `Option`s, the first `Some` |
+| `result::then(cond, f)`, `result::then_some(cond, v)` | Rust's `bool::then` and `bool::then_some`, in `<result/option.hpp>` |
+
+### Releases that can fail: `<result/bracket.hpp>`
+
+A destructor can't report an error, so RAII loses the failure of a release that is part of the
+work: closing a file you wrote, `fsync`, committing a transaction. (For releases that can't fail,
+a destructor stays the right answer.)
+
+- `result::bracket(acquire, use, release)` (Haskell's `bracket`; also known as `with_resource`):
+  `release` always runs once `acquire` succeeded, even when `use` throws. `use`'s error wins over
+  `release`'s; a `result::Error` keeps the release error as a note (`Error::with_note`), and a
+  fourth argument, `merge(use_error, release_error)`, combines them for other error types.
+- `result::finally(f)`: a scope guard whose release returns a `Result`. `dismiss()` cancels it;
+  `std::move(guard).release()` runs it now and returns the result. An error from the destructor
+  goes to `result::set_release_error_handler`'s handler (dropped by default).
+- `result::merge_errors(main, released)`: the same rule for code that releases by hand.
+
+### Deferred work: `<result/lazy.hpp>`
+
+`result::lazy(f)` wraps a callable without running it. `map`, `map_err`, `and_then`, `or_else`,
+`inspect` and `inspect_err` return a new step, and `run()` runs it: `lazy(f).map(g).run()` is
+`f().map(g)`. On top of that:
+
+- `step.retry({.attempts = 3, .when = pred, .backoff = result::exponential(250ms), .on_retry = log})`
+  runs again while it fails with an error worth retrying. The library never sleeps on its own:
+  `result::exponential` and `result::fixed` are backoffs that do.
+- `step.memoize()` keeps the first `Ok` and runs again after an `Err` (Rust's unstable
+  `OnceCell::get_or_try_init`); `get()` returns `Result<const T&, E>`. `memoize_sync()` is the
+  same for several threads, `memoize_errors()` keeps an `Err` too.
+- `result::AnyLazy<R>` erases the step's type, for containers.
+- `result::first_ok(step1, step2, ...)` runs fallbacks in turn, like `first_ok(range)`.
+
+### Results with warnings: `<result/diagnosed.hpp>`
+
+Rust's `std` has no such type (Haskell calls it `These`; compilers keep `Diagnostics`). Work that
+succeeded, or failed, with something to say: a config parser that skips an unknown key, a
+resolver that picks a version nobody pinned. Warnings are values, so nothing is printed until the
+caller asks, and a test can check them.
+
+- `result::Diagnosed<T, E, W = E>` is a `Result<T, E>` and an ordered list of `W`. `Ok(v)`,
+  `Err(e)` and a `Result` convert to it with no warnings. `d.warn(w)`, `d.warn("unknown key
+  `{}`", k)` (checked at compile time; an `Error` records where) and `d.warn_all(range)` add
+  warnings; `warnings()`, `has_warnings()`, `warning_count()` and `take_warnings()` read them.
+- `has_value()`, `value()`, `error()`, `value_or()`, `operator*`, `expect()` and the Rust names
+  `is_ok()`, `is_err()` work as on a `Result`; `result()` gives the `Result` for everything else.
+- `transform`, `transform_error` (and `map`, `map_err`), `inspect`, `inspect_err`,
+  `map_warnings` and `inspect_warnings` keep the warnings. `and_then(f)` takes an `f` that returns
+  a `Result` or a `Diagnosed`, whose warnings come after these; `or_else(f)` keeps the warnings of
+  the failed attempt.
+- Taking it apart: `into_result()` drops the warnings, `split()` returns both, `report(f)` calls
+  `f` with each warning and returns the `Result` (the bridge to a logger), and `deny_warnings()`
+  turns warnings into an `Err`, like `-Werror` (`Error::join` merges several `Error`s;
+  `deny_warnings(f)` makes other errors).
+- `?` doesn't accept a `Diagnosed`, as it would drop the warnings. In a function that returns
+  one, collect them with `result::Warnings<W>`: `RESULT_TRY_ASSIGN(auto x,
+  warnings.absorb(step()))` keeps `step`'s warnings, and on an error returns every warning with
+  it; `std::move(warnings).with_value(v)` (or `with_error(e)`, `with_result(r)`) makes the
+  function's `Diagnosed`. Or use `co_await step()`, which keeps them by itself;
+  `co_await result::warning(w)` adds one.
+- `result::collect_diagnosed<C>(range)` stops at the first error and keeps every warning up to it;
+  `result::collect_all<C>(range)` keeps every error and every warning.
+- `truncate_warnings(n)` keeps the first `n` and counts the rest.
+- `std::format("{}", d)` prints `Ok(3) [2 warnings]`; `{:#}` lists the warnings, one per line.
+- With no warnings, a chain of `and_then` costs the same as on a `Result`: an empty
+  `std::vector` allocates nothing.
 
 ## `Option`
 
@@ -111,10 +197,10 @@ rules as `Result` (value categories, panics, `Debug`). `Some(x)` makes one, `Non
 
 | Rust | C++ | Notes |
 | --- | --- | --- |
-| `is_some()`, `is_none()`, `is_some_and(f)`, `is_none_or(f)` | same | |
+| `is_some()`, `is_none()`, `is_some_and(f)`, `is_none_or(f)` | `has_value()` (or `if (o)`), `!o.has_value()`, `is_some_and(f)`, `is_none_or(f)` | `is_some()` and `is_none()` work too |
 | `as_ref()`, `as_mut()`, `as_deref()`, `as_deref_mut()` | same | |
-| `expect(msg)`, `unwrap()`, `unwrap_or(d)`, `unwrap_or_else(f)`, `unwrap_or_default()`, `unwrap_unchecked()` | same | `expect`'s message is the whole panic message, as in Rust |
-| `map(f)`, `inspect(f)`, `map_or(d, f)`, `map_or_else(d, f)`, `map_or_default(f)` | same | `map` with a `void` function gives `Option<Unit>` |
+| `expect(msg)`, `unwrap()`, `unwrap_or(d)`, `unwrap_or_else(f)`, `unwrap_or_default()`, `unwrap_unchecked()` | `expect(msg)`, `value()`, `value_or(d)`, `unwrap_or_else(f)`, `unwrap_or_default()`, `unwrap_unchecked()` | `unwrap()` and `unwrap_or(d)` work too; `expect`'s message is the whole panic message, as in Rust |
+| `map(f)`, `inspect(f)`, `map_or(d, f)`, `map_or_else(d, f)`, `map_or_default(f)` | `transform(f)`, `inspect(f)`, `map_or(d, f)`, `map_or_else(d, f)`, `map_or_default(f)` | `map(f)` works too; with a `void` function it gives `Option<Unit>` |
 | `ok_or(e)`, `ok_or_else(f)` | same | return a `Result` |
 | `and(o)`, `or(o)`, `xor(o)` | `and_(o)`, `or_(o)`, `xor_(o)` | C++ keywords |
 | `and_then(f)`, `or_else(f)`, `filter(p)` | same | |

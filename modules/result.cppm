@@ -16,7 +16,10 @@
 
 module;
 
+#include <result/bracket.hpp>
 #include <result/coro.hpp>
+#include <result/diagnosed.hpp>
+#include <result/lazy.hpp>
 #include <result/option.hpp>
 #include <result/result.hpp>
 #if RESULT_HAS_FORMAT
@@ -37,11 +40,13 @@ using result::collect_all_to;
 using result::collect_to;
 using result::deref_traits;
 using result::Err;
+using result::err_into;
 using result::ErrorException;
 using result::error_from;
 using result::ErrTag;
 using result::exit_code;
 using result::ExitCode;
+using result::first_ok;
 using result::from_errc;
 using result::from_errno;
 using result::from_errno_void;
@@ -71,8 +76,12 @@ using result::sum;
 using result::termination;
 using result::transpose;
 using result::try_call;
+using result::try_map;
 using result::try_traits;
+using result::try_transform;
+using result::try_transform_all;
 using result::Unit;
+using result::with_ec;
 using result::zip;
 using result::zip_all;
 using result::zip_with;
@@ -84,6 +93,33 @@ using result::from_expected;
 using result::None;
 using result::Option;
 using result::Some;
+using result::then;
+using result::then_some;
+
+// bracket.hpp
+using result::bracket;
+using result::finally;
+using result::Finally;
+using result::get_release_error_handler;
+using result::merge_errors;
+using result::ReleaseErrorHandler;
+using result::set_release_error_handler;
+
+// lazy.hpp
+using result::AnyLazy;
+using result::exponential;
+using result::fixed;
+using result::Lazy;
+using result::lazy;
+using result::Memo;
+using result::RetryPolicy;
+
+// diagnosed.hpp
+using result::Absorbed;
+using result::collect_diagnosed;
+using result::Diagnosed;
+using result::warning;
+using result::Warnings;
 
 // error.hpp
 #if RESULT_HAS_FORMAT
@@ -118,6 +154,9 @@ using result::detail::tryable;
 namespace result::detail::module_anchors {
 using CoroResult = std::coroutine_traits<Result<int, int>>::promise_type;
 using CoroOption = std::coroutine_traits<Option<int>>::promise_type;
+using CoroDiagnosed = std::coroutine_traits<Diagnosed<int, int>>::promise_type;
+using TryAbsorbed = try_traits<Absorbed<int, int, int>>;
+using TryDiagnosed = try_traits<Diagnosed<int, int>>;
 using HashResult = std::hash<Result<int, int>>;
 using HashOption = std::hash<Option<int>>;
 using TryResult = try_traits<Result<int, int>>;
@@ -131,6 +170,8 @@ using FormatResult = std::formatter<Result<int, int>, char>;
 using FormatOption = std::formatter<Option<int>, char>;
 using WideFormatResult = std::formatter<Result<int, int>, wchar_t>;
 using WideFormatOption = std::formatter<Option<int>, wchar_t>;
+using FormatDiagnosed = std::formatter<Diagnosed<int, int>, char>;
+using WideFormatDiagnosed = std::formatter<Diagnosed<int, int>, wchar_t>;
 using FormatError = std::formatter<Error, char>;
 using ErrorFrom = error_from<Error, std::error_code>;
 using ContextOfError = context_traits<Error>;

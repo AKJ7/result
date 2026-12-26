@@ -50,9 +50,9 @@ int main() {
     auto first_error = result::collect<std::vector<int>>(bad | std::views::transform(parse));
     auto [values, errors] = result::partition(bad | std::views::transform(parse));
 
-    std::printf("all:         %s\n", std::format("{}", all.map([](const std::vector<int>& v) { return v.size(); })).c_str());
+    std::printf("all:         %s\n", std::format("{}", all.transform([](const std::vector<int>& v) { return v.size(); })).c_str());
     std::printf("total:       %s\n", std::format("{}", total).c_str());
-    std::printf("first error: %s\n", std::format("{}", first_error.as_ref().map(&std::vector<int>::size)).c_str());
+    std::printf("first error: %s\n", std::format("{}", first_error.as_ref().transform(&std::vector<int>::size)).c_str());
     std::printf("partition:   %zu values, %zu errors\n", values.size(), errors.size());
 
     const bool ok = all == Ok(std::vector<int>{1, 2, 3, 4}) && total == Ok(10) &&

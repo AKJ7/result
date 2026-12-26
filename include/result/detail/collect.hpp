@@ -8,6 +8,7 @@
 
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <ranges>
@@ -213,6 +214,104 @@ template <template <class...> class C>
 template <detail::result_range Rng, template <class...> class C>
 [[nodiscard]] constexpr auto operator|(Rng&& rng, detail::CollectAllTo<C> adaptor) {
     return collect_all<C<detail::range_value_t<Rng>>>(std::forward<Rng>(rng), adaptor.max_errors);
+}
+
+namespace detail {
+
+/** @brief Satisfied when `f` maps the elements of `Rng` to `Result`s. */
+template <class Rng, class Fn>
+concept result_transform = std::ranges::input_range<Rng> && std::is_invocable_v<Fn&, std::ranges::range_reference_t<Rng>> &&
+                           result_type<std::invoke_result_t<Fn&, std::ranges::range_reference_t<Rng>>>;
+
+} // namespace detail
+
+/**
+ * @brief Maps a range with a function that can fail, and collects the values: `collect` over
+ * `rng | std::views::transform(f)`.
+ *
+ * Stops at the first `Err` without calling `f` on the rest.
+ *
+ * @code
+ * Result<std::vector<int>, ParseError> ports = result::try_transform<std::vector<int>>(args, parse_port);
+ * @endcode
+ *
+ * @tparam C the container for the values, as for `collect`.
+ * @param rng the input range.
+ * @param f called with each element; returns a `Result` (or, with `<result/option.hpp>`, an
+ * `Option`).
+ * @return `Ok(container)` with every value in order, or the first `Err`.
+ */
+template <class C, class Rng, class Fn>
+    requires detail::result_transform<Rng, Fn>
+[[nodiscard]] constexpr auto try_transform(Rng&& rng, Fn&& f) {
+    return collect<C>(std::views::transform(std::forward<Rng>(rng), std::ref(f)));
+}
+
+/**
+ * @brief Maps a range with a function that can fail, keeping every error: `collect_all` over
+ * `rng | std::views::transform(f)`.
+ *
+ * @tparam C the container for the values, as for `collect_all`.
+ * @tparam Errors the container for the errors; `std::vector` of the error type by default.
+ * @param rng the input range.
+ * @param f called with each element (up to `max_errors` errors); returns a `Result`.
+ * @param max_errors stop after this many errors; no limit by default.
+ * @return `Ok(container)` with every value if there was no error, otherwise `Err` with every error
+ * in order.
+ */
+template <class C, class Errors = void, class Rng, class Fn>
+    requires detail::result_transform<Rng, Fn>
+[[nodiscard]] constexpr auto try_transform_all(Rng&& rng, Fn&& f,
+                                               std::size_t max_errors = std::numeric_limits<std::size_t>::max()) {
+    return collect_all<C, Errors>(std::views::transform(std::forward<Rng>(rng), std::ref(f)), max_errors);
+}
+
+/**
+ * @brief A range adaptor that maps with a function that can fail: `std::views::transform`, named
+ * for its intent, for pipes that end in `collect_to` or `collect_all_to`.
+ *
+ * @code
+ * auto ports = args | result::try_map(parse_port) | result::collect_to<std::vector>();
+ * @endcode
+ *
+ * @param f the function; returns a `Result` or an `Option`.
+ * @return the adaptor.
+ */
+template <class Fn>
+[[nodiscard]] constexpr auto try_map(Fn&& f) {
+    return std::views::transform(std::forward<Fn>(f));
+}
+
+/**
+ * @brief The first success among candidates: the first `Ok` of a range of `Result`s, or every
+ * error when none succeeds.
+ *
+ * Reads the range lazily and stops at the first `Ok`, so later candidates aren't computed.
+ *
+ * @code
+ * auto lib = result::first_ok(search_paths | std::views::transform(try_load));
+ * // Result<Library, std::vector<Error>>
+ * @endcode
+ *
+ * @tparam Errors the container for the errors; `std::vector` of the error type by default.
+ * @param rng the range of `Result`s.
+ * @return the first `Ok`, or `Err` with every error in order (empty for an empty range).
+ */
+template <class Errors = void, detail::result_range Rng>
+[[nodiscard]] constexpr Result<detail::range_value_t<Rng>, detail::errors_t<Errors, Rng>> first_ok(Rng&& rng) {
+    using R = Result<detail::range_value_t<Rng>, detail::errors_t<Errors, Rng>>;
+    detail::errors_t<Errors, Rng> errors;
+    for (auto&& r : rng) {
+        if (r.is_ok()) {
+            if constexpr (std::is_void_v<detail::range_value_t<Rng>>) {
+                return R(in_place_ok);
+            } else {
+                return R(in_place_ok, std::forward<decltype(r)>(r).unwrap_unchecked());
+            }
+        }
+        detail::append(errors, std::forward<decltype(r)>(r).unwrap_err_unchecked());
+    }
+    return R(in_place_err, std::move(errors));
 }
 
 /**

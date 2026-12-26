@@ -26,15 +26,15 @@ Result<std::vector<int>, std::string> parse_all(const std::vector<std::string>& 
     std::vector<int> out;
     for (const auto& field : fields) {
         auto n = parse(field);
-        if (n.is_err()) {
+        if (!n.has_value()) {
             return std::move(n).propagate(); // Err(error): converts to this function's Result
         }
-        out.push_back(n.unwrap());
+        out.push_back(n.value());
     }
     return Ok(std::move(out));
 }
 
 int main() {
-    std::printf("%s\n", std::format("{}", parse_all({"1", "2", "3"}).map(&std::vector<int>::size)).c_str()); // Ok(3)
-    std::printf("%s\n", std::format("{}", parse_all({"1", "x"}).map(&std::vector<int>::size)).c_str());      // Err(..)
+    std::printf("%s\n", std::format("{}", parse_all({"1", "2", "3"}).transform(&std::vector<int>::size)).c_str()); // Ok(3)
+    std::printf("%s\n", std::format("{}", parse_all({"1", "x"}).transform(&std::vector<int>::size)).c_str());      // Err(..)
 }

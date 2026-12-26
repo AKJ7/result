@@ -16,9 +16,11 @@ using result::Result;
 
 static_assert(RESULT_HAS_EXCEPTIONS == 0);
 
+// The patterns stay within what GoogleTest's simple regex on Windows and POSIX regex elsewhere both
+// accept: no character classes, no \d.
 TEST(PanicAbortDeathTest, UnwrapOnErrAborts) {
     Result<int, std::string> r = Err(std::string("boom"));
-    EXPECT_DEATH((void)r.unwrap(), "panicked at .*panic_abort\\.cpp:[0-9]+:[0-9]+:\n"
+    EXPECT_DEATH((void)r.unwrap(), "panicked at .*panic_abort\\.cpp:.+:.+:\n"
                                    "called `Result::unwrap\\(\\)` on an `Err` value: \"boom\"");
 }
 

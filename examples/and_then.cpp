@@ -28,6 +28,6 @@ Result<int, std::string> must_be_even(int x) {
 int main() {
     for (int x : {4, 3, -2}) {
         auto r = must_be_positive(x).and_then(must_be_even);
-        std::printf("%d: %s\n", x, r.is_ok() ? "accepted" : r.unwrap_err().c_str());
+        std::printf("%d: %s\n", x, r.has_value() ? "accepted" : r.error().c_str());
     }
 }

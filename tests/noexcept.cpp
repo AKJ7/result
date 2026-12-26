@@ -99,9 +99,16 @@ static_assert(noexcept(std::declval<RC&&>().unwrap_or_default()));
 static_assert(!noexcept(std::declval<const RC&>().unwrap_or_default()));
 static_assert(noexcept(std::declval<Result<CopyThrows, result::Infallible>&&>().into_ok()));
 static_assert(!noexcept(std::declval<const Result<CopyThrows, result::Infallible>&&>().into_ok()));
-static_assert(noexcept(std::declval<const RI&>().ok()) && noexcept(std::declval<const RI&>().err()));
-static_assert(noexcept(std::declval<RC&&>().ok()) && !noexcept(std::declval<const RC&>().ok()));
-static_assert(noexcept(std::declval<RE&&>().err()) && !noexcept(std::declval<const RE&>().err()));
+// ok() and err() are as noexcept as building the std::optional in place: libstdc++ marks that
+// constructor noexcept when the value's is, libc++ doesn't (the standard doesn't say).
+template <class T, class Arg>
+constexpr bool optional_nothrow = std::is_nothrow_constructible_v<std::optional<T>, std::in_place_t, Arg>;
+static_assert(noexcept(std::declval<const RI&>().ok()) == optional_nothrow<int, const int&>);
+static_assert(noexcept(std::declval<const RI&>().err()) == optional_nothrow<int, const int&>);
+static_assert(noexcept(std::declval<RC&&>().ok()) == optional_nothrow<CopyThrows, CopyThrows&&>);
+static_assert(!noexcept(std::declval<const RC&>().ok()));
+static_assert(noexcept(std::declval<RE&&>().err()) == optional_nothrow<CopyThrows, CopyThrows&&>);
+static_assert(!noexcept(std::declval<const RE&>().err()));
 static_assert(noexcept(std::declval<const RI&>().into_iter()) && !noexcept(std::declval<const RC&>().into_iter()));
 
 // Members that can panic (or check in debug builds) are never noexcept: a panic throws.

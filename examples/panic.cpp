@@ -1,4 +1,4 @@
-// What unwrap does on an Err: it panics, which throws result::BadResultAccess by default.
+// What value() or expect() does on an Err: it panics, which throws result::BadResultAccess by default.
 //
 //   cx run --example panic
 

@@ -95,7 +95,7 @@ Result<int, ParseError> add_try(const std::string& a, const std::string& b) noex
 }
 
 Result<int, ParseError> add_chain(const std::string& a, const std::string& b) noexcept {
-    return parse_result(a).and_then([&](int x) { return parse_result(b).map([x](int y) { return x + y; }); });
+    return parse_result(a).and_then([&](int x) { return parse_result(b).transform([x](int y) { return x + y; }); });
 }
 
 Result<int, ParseError> add_coro(const std::string& a, const std::string& b) {
@@ -146,7 +146,7 @@ void run_result(benchmark::State& state) {
     for (auto _ : state) {
         std::int64_t sum = 0;
         for (std::size_t i = 0; i + 1 < data.size(); i += 2) {
-            sum += Add(data[i], data[i + 1]).unwrap_or(0);
+            sum += Add(data[i], data[i + 1]).value_or(0);
         }
         benchmark::DoNotOptimize(sum);
     }

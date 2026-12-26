@@ -1,5 +1,10 @@
 // Interop: std::expected, std::optional, exceptions, errno and std::errc.
 
+// std::fopen sets errno for from_errno; MSVC deprecates it in favour of fopen_s.
+#if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+
 #include <gtest/gtest.h>
 
 #include <cerrno>
@@ -104,7 +109,7 @@ TEST(Unexpected, AssignsAndCompares) {
 }
 
 TEST(Unexpected, ExpectedSpellings) {
-    Result<int, std::string> r(std::unexpect, 3, 'x');
+    Result<int, std::string> r(std::unexpect, std::size_t{3}, 'x');
     EXPECT_EQ(r, Err(std::string("xxx")));
     static_assert(std::is_same_v<Result<int, std::string>::unexpected_type, std::unexpected<std::string>>);
 

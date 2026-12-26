@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks modules/result.cppm: generates a small cx project in target/module-check that copies the
-# module into its src/, imports it, uses the macros, formatting, hashing and a coroutine, and runs.
+# module into its src/, imports it, uses the macros, formatting, hashing, coroutines and a Diagnosed,
+# and runs.
 # Needs what cx needs for modules: CMake 3.28+, Ninja, and GCC 14+, Clang 17+ or MSVC 17.4+.
 #
 #   scripts/check-module.sh            with $CXX
@@ -67,14 +68,28 @@ result::Option<int> quarter(int x) {
     co_return co_await half(h);
 }
 
+result::Diagnosed<int, std::string> checked(int x) {
+    result::Warnings<std::string> warnings;
+    if (x > 5) {
+        warnings.warn("{} is large", x);
+    }
+    RESULT_TRY_ASSIGN(int y, warnings.absorb(result::Result<int, std::string>(Ok(x + 1))));
+    return std::move(warnings).with_value(y);
+}
+
+result::Diagnosed<int, std::string> both(int a, int b) {
+    co_await result::warning(std::string("both"));
+    co_return co_await checked(a) + co_await checked(b);
+}
+
 } // namespace
 
 int main() {
     std::unordered_set<Result<int, int>> set{Ok(1), Err(1)};
-    const std::string text = std::format("{} {} {} {} {}", twice("abc"), twice("").unwrap_err(), quarter(8),
-                                         quarter(6), set.size());
+    const std::string text = std::format("{} {} {} {} {} {}", twice("abc"), twice("").unwrap_err(), quarter(8),
+                                         quarter(6), set.size(), both(1, 9));
     std::puts(text.c_str());
-    return text == "Ok(6) parsing: empty Some(2) None 2" ? 0 : 1;
+    return text == "Ok(6) parsing: empty Some(2) None 2 Ok(12) [2 warnings]" ? 0 : 1;
 }
 CPP
 

@@ -22,9 +22,9 @@ int main() {
     Result<int, std::string> good = parse_age(42);
     Result<int, std::string> bad = parse_age(-1);
 
-    std::printf("good.is_ok() = %d\n", good.is_ok());
-    std::printf("bad.is_err() = %d\n", bad.is_err());
-    std::printf("good.unwrap() = %d\n", good.unwrap());
-    std::printf("bad.unwrap_or(0) = %d\n", bad.unwrap_or(0));
-    std::printf("bad.unwrap_err() = %s\n", bad.unwrap_err().c_str());
+    std::printf("good.has_value() = %d\n", good.has_value());
+    std::printf("bad.has_value() = %d\n", bad.has_value());
+    std::printf("good.value() = %d\n", good.value());
+    std::printf("bad.value_or(0) = %d\n", bad.value_or(0));
+    std::printf("bad.error() = %s\n", bad.error().c_str());
 }

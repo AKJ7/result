@@ -102,7 +102,7 @@ void debug_write(std::string& out, const X& x);
  * @tparam T the payload type, possibly a reference or `void`.
  */
 template <class T, class Payload>
-void debug_write_payload(std::string& out, const Payload& payload) {
+void debug_write_payload(std::string& out, [[maybe_unused]] const Payload& payload) {
     if constexpr (std::is_void_v<T>) {
         out += "()";
     } else {
@@ -125,7 +125,7 @@ void debug_write_payload(std::string& out, const Payload& payload) {
  * @param x the value to describe.
  */
 template <class X>
-void debug_write(std::string& out, const X& x) {
+void debug_write(std::string& out, [[maybe_unused]] const X& x) {
     using V = std::remove_cvref_t<X>;
     if constexpr (result_type<V>) {
         if (x.is_ok()) {
@@ -268,7 +268,7 @@ inline void wide_quote_into(std::wstring& out, std::wstring_view text, wchar_t q
  * @tparam T the payload type, possibly a reference or `void`.
  */
 template <class T, class Payload>
-void wide_debug_write_payload(std::wstring& out, const Payload& payload, std::wstring_view spec) {
+void wide_debug_write_payload(std::wstring& out, [[maybe_unused]] const Payload& payload, [[maybe_unused]] std::wstring_view spec) {
     using X = std::remove_cvref_t<T>;
     if constexpr (std::is_void_v<T>) {
         out += L"()";

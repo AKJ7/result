@@ -16,7 +16,7 @@ int main() {
     Result<int, std::string> port = Ok(8080);
     Result<int, std::string> missing = Err(std::string("port is not set"));
 
-    auto [h, p] = result::zip(host, port).unwrap();
+    auto [h, p] = result::zip(host, port).value();
     std::printf("%s:%d\n", h.c_str(), p);
-    std::printf("%s\n", result::zip(host, missing).unwrap_err().c_str());
+    std::printf("%s\n", result::zip(host, missing).error().c_str());
 }

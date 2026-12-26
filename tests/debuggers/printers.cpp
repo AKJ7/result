@@ -3,6 +3,7 @@
 
 #include <string>
 
+#include <result/diagnosed.hpp>
 #include <result/error.hpp>
 #include <result/option.hpp>
 
@@ -33,7 +34,15 @@ int main() {
     result::Option<int&> some_ref = result::Some(std::ref(target));
     result::Option<int&> none_ref;
     result::Error error = result::Error("inner").context("outer");
+    result::Diagnosed<int, std::string> clean = result::Ok(1);
+    result::Diagnosed<int, std::string> warned = result::Ok(2);
+    warned.warn(std::string("unknown key")).warn(std::string("deprecated"));
+    result::Diagnosed<int, std::string> failed = result::Err(std::string("bad"));
+    failed.warn(std::string("first")).warn(std::string("second")).warn(std::string("third")).truncate_warnings(1);
+    result::Warnings<std::string> collected;
+    collected.warn(std::string("pending"));
     inspect();
     return ok.is_ok() + err.is_ok() + unit.is_ok() + ref.is_ok() + nested.is_ok() + niche.is_ok() + some.is_some() +
-           none.is_some() + some_ref.is_some() + none_ref.is_some() + static_cast<int>(error.message().size());
+           none.is_some() + some_ref.is_some() + none_ref.is_some() + static_cast<int>(error.message().size()) + clean.is_ok() + warned.is_ok() + failed.is_ok() +
+           static_cast<int>(collected.warning_count());
 }

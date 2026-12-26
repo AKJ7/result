@@ -4,7 +4,8 @@ Rust's [`std::result::Result<T, E>`](https://doc.rust-lang.org/std/result/enum.R
 for C++20: every method with the same meaning, a portable `?` operator, collecting ranges,
 `std::format` support, and conversions to and from `std::expected`, exceptions and error codes.
 Also Rust's `Option<T>`, and an error type with context in the style of anyhow.
-Header-only, built with cx, no dependencies.
+Header-only and without dependencies; built with cx, and usable from CMake, Conan, vcpkg, xmake
+and mcpp.
 
 ```cpp
 #include <result/result.hpp>
@@ -19,8 +20,8 @@ Result<Config, std::string> load(std::string_view text) {
 }
 
 int port = parse_port(arg)
-               .map([](int p) { return p + 1; })
-               .unwrap_or(8080);
+               .transform([](int p) { return p + 1; })
+               .value_or(8080);
 ```
 
 ## Features
@@ -45,6 +46,22 @@ int port = parse_port(arg)
   prints the whole chain. Examples: `errors`, `exit_codes`.
 - **Every error at once.** `result::collect_all` and `result::zip_all` keep every error instead of
   the first, for validation, and `Error::join` merges them. Example: `validate`.
+- **Fewer lambdas in chains.** `r.and_also(validate)`, `r.ensure(pred, err)`,
+  `r.recover<NotFound>(f)`, `r.err_into<Error>()`, `r.and_then_some(lookup, err)`,
+  `result::first_ok(candidates)`, `result::try_transform<C>(range, f)`, and
+  `result::with_ec(f)` for `<filesystem>`'s `std::error_code&` out-parameters. Example:
+  `combinators`.
+- **Releases that can fail.** `result::bracket(acquire, use, release)` always releases and reports
+  a failed release (a `close` that hits a full disk) without hiding the error of the work;
+  `result::finally(f)` is a scope guard whose release returns a `Result`. Example: `write_file`.
+- **Results with warnings.** `result::Diagnosed<T, E>` is a `Result` with a list of warnings, for
+  work that succeeded (or failed) with something to say. `result::Warnings` collects them in a
+  function, `absorb` keeps them through `RESULT_TRY_ASSIGN` and `co_await` keeps them by itself;
+  `report(f)` hands them to a logger and `deny_warnings()` turns them into an error. Example:
+  `diagnosed`.
+- **Deferred work.** `result::lazy(f)` composes a step without running it, then `retry`s it with a
+  backoff, or `memoize`s it so it runs once (and again after an error), also across threads.
+  Example: `retry`.
 - **`main` and exit codes.** `RESULT_MAIN(run)` exits like Rust's `main`. `BasicError<Kind>` gives
   errors a kind (the innermost one wins), and `exit_code_of(kind)` or a `result::termination<E>`
   specialization turns it into the exit status. Example: `exit_codes`.
@@ -67,41 +84,62 @@ int port = parse_port(arg)
 result = "^1"
 ```
 
-- Include `<result/result.hpp>`, and `<result/option.hpp>`, `<result/error.hpp>` or
-  `<result/coro.hpp>` for those parts. Make values with `Ok(x)`, `Ok()` (for `Result<void, E>`)
-  and `Err(e)`. A bare value doesn't convert, so `Result<int, int>` is never ambiguous.
+- Include `<result/result.hpp>`, and `<result/option.hpp>`, `<result/error.hpp>`,
+  `<result/coro.hpp>`, `<result/bracket.hpp>`, `<result/lazy.hpp>` or `<result/diagnosed.hpp>`
+  for those parts. Make
+  values with `Ok(x)`, `Ok()` (for `Result<void, E>`) and `Err(e)`. A bare value doesn't
+  convert, so `Result<int, int>` is never ambiguous.
 - Rust's names are kept. Only `and`, `or` and `xor` are renamed, to `and_`, `or_` and `xor_`,
   because they are C++ keywords.
 - On a temporary (or `std::move(r)`) methods move the payload out; on a named `Result` they pass
   it by reference and leave the `Result` unchanged. `r.as_ref()` borrows explicitly.
-- A failed `unwrap`/`expect` panics with Rust's message: by default it throws
+- A failed `value()`/`expect` panics with Rust's message: by default it throws
   `result::BadResultAccess`, or prints and aborts without exceptions (`RESULT_NO_EXCEPTIONS`).
   `result::set_panic_handler` installs your own.
-- Members that only copy, move or compare payloads (`ok`, `unwrap_or`, `and_`, `==`, the
+- Members that only copy, move or compare payloads (`ok`, `value_or`, `and_`, `==`, the
   constructors, ...) are `noexcept` whenever those operations are, so `Result<int, Code>` and
-  `Option<int>` never throw. Members that can panic (`unwrap`, `expect`, `operator*`, ...) are
+  `Option<int>` never throw. Members that can panic (`value`, `expect`, `operator*`, ...) are
   never `noexcept`, as a panic throws.
 - `#define RESULT_NO_FORMAT` leaves `<format>` out, which cuts the include cost by about a third
   (not with `<result/error.hpp>`).
 - Coming from `std::expected`? Read `docs/from-expected.md`.
 
+### Without cx
+
+The library is header-only: any build that puts `include/` on the include path and compiles as
+C++20 can use it. The repository also carries the configuration of other build systems, each
+described in `docs/build-systems.md`:
+
+| Build system | Use it with |
+| --- | --- |
+| CMake 3.23+ | `find_package(result CONFIG REQUIRED)`, `FetchContent` or `add_subdirectory`; link `result::result` |
+| Conan 2 | `conan create .`, then `requires("result/1.5.0")` |
+| vcpkg | `vcpkg install result --overlay-ports=<checkout>/ports` |
+| xmake | `includes("<checkout>")` and `add_deps("result")` |
+| mcpp | `akj7.result = { git = "https://github.com/AKJ7/result", tag = "<tag>" }`, then `import result;` |
+
 ## Compilers, debuggers and modules
 
-- **Compilers:** GCC and Clang (C++20 and C++23) are tested on every change, on Linux and macOS;
-  MSVC builds the tests in C++20. `RESULT_TRY`, the expression form of `?`, needs GCC or Clang;
-  elsewhere it is a compile error that names `RESULT_TRY_ASSIGN`, `RESULT_TRY_VOID` and
-  `co_await`, which work everywhere.
+- **Compilers:** CI tests every change with GCC 13 and 14, Clang 18 and 20 (with libstdc++) and
+  Apple Clang (with libc++), in C++20 and C++23, with AddressSanitizer and UBSan, and the
+  maintainer's machine adds GCC 15 and Clang 21. GCC 13 and Clang 18 are the oldest supported. The
+  `std::expected` interop needs C++23 and a standard library that has it (not Clang 18 with
+  libstdc++). CI also tests every change with MSVC (Visual Studio 2026), in C++20.
+- **`RESULT_TRY`**, the expression form of `?`, needs GCC or Clang; elsewhere it is a compile
+  error that names `RESULT_TRY_ASSIGN`, `RESULT_TRY_VOID` and `co_await`, which work everywhere.
 - **Debuggers:** `tools/gdb/result_printers.py`, `tools/lldb/result_formatters.py` and
-  `tools/natvis/result.natvis` show a `Result` as `Ok(3)`, an `Option` as `Some(3)` and an
-  `Error` as `Error("outer: inner")`. Load them with `source <path>` in `~/.gdbinit`,
+  `tools/natvis/result.natvis` show a `Result` as `Ok(3)`, an `Option` as `Some(3)`, an
+  `Error` as `Error("outer: inner")` and a `Diagnosed` as `Ok(3) [2 warnings]`, with its warnings
+  when expanded. Load them with `source <path>` in `~/.gdbinit`,
   `command script import <path>` in `~/.lldbinit`, or by adding the `.natvis` file to a Visual
   Studio project.
 - **Lifetimes:** Clang's `-Wdangling` warns when a reference into a temporary outlives it, as in
   `std::string_view m = make_error().message();`.
-- **Modules:** `modules/result.cppm` is the library as `import result;`. Add it to your build as
-  a module interface unit (with cx, copy it into your package's `src/`), and include
-  `<result/macros.hpp>` after the import for the macros (and `<coroutine>` before it for
-  `co_await`).
+- **Modules:** `modules/result.cppm` is the library as `import result;` (GCC 15 or Clang 20 and
+  newer; GCC 14's experimental module support can't build it). Add it to your build as
+  a module interface unit (with cx, copy it into your package's `src/`; with mcpp, it is the
+  package; with CMake, see `docs/build-systems.md`), and include `<result/macros.hpp>` after the
+  import for the macros (and `<coroutine>` before it for `co_await`).
 
 ## Examples
 
@@ -109,9 +147,9 @@ Each is one small program; run it with `cx run --example <name>`.
 
 | Example | Shows |
 | --- | --- |
-| `basics` | `Ok`, `Err`, `is_ok`, `unwrap`, `unwrap_or` |
+| `basics` | `Ok`, `Err`, `has_value`, `value`, `value_or`, `error` |
 | `divide` | a function that can fail, and `match` |
-| `map` | `map`, `map_err`, `map_or` |
+| `map` | `transform`, `transform_error`, `map_or` |
 | `and_then` | chaining steps that can fail |
 | `try` | `RESULT_TRY_ASSIGN`, Rust's `?` |
 | `void_result` | `Result<void, E>` |
@@ -129,6 +167,10 @@ Each is one small program; run it with `cx run --example <name>`.
 | `try_anything` | `?` on `std::optional`, `std::expected` (with `--profile cxx23`) and a type of your own |
 | `propagate` | `std::move(r).propagate()`: returning an error without a macro |
 | `validate` | every problem at once: `zip_all`, `collect_all`, `Error::join` |
+| `combinators` | `and_also`, `ensure`, `recover<T>`, `and_then_some`, `first_ok`, `with_ec` |
+| `write_file` | `result::bracket`: an atomic write that reports a failed `close` and cleans up |
+| `retry` | `result::lazy`: a flaky step retried with a backoff, and a memoised config |
+| `diagnosed` | `result::Diagnosed`: a config parser that warns and keeps going; `report` and `deny_warnings` |
 | `exit_codes` | `BasicError<Kind>`, `exit_code_of` and `RESULT_MAIN`: `cx run --example exit_codes -- --fetch` |
 | `niche` | `niche_traits`: `Option<T>` and `Result<void, E>` without a flag |
 | `wide_format` | `std::format(L"{}", r)` and `std::wcout << r` |
@@ -166,7 +208,7 @@ share of inputs that fail. Lower is better; differences under about 5% are noise
 
 | Benchmark | 0% fail | 1% fail | 50% fail |
 | --- | --- | --- | --- |
-| `Option`: `filter`, `map`, `unwrap_or` | 2.9 / 3.0 | 3.0 / 2.9 | 2.2 / 2.2 |
+| `Option`: `filter`, `transform`, `value_or` | 2.9 / 3.0 | 3.0 / 2.9 | 2.2 / 2.2 |
 | `std::optional`: `and_then`, `transform`, `value_or` (C++23) | 2.9 / 2.9 | 2.9 / 2.8 | 2.2 / 2.1 |
 | `std::optional`, the same by hand | 2.9 / 2.8 | 3.0 / 2.7 | 2.1 / 1.9 |
 | `RESULT_TRY_ASSIGN` on `std::expected` (C++23) | 5.5 / 5.1 | 5.8 / 5.2 | 3.3 / 3.0 |
@@ -176,6 +218,8 @@ share of inputs that fail. Lower is better; differences under about 5% are noise
 | `Result<int, Error>` with `fail` and `.context()` | 2.8 / 3.6 | 3.3 / 4.2 | 31.9 / 38.0 |
 | `collect` (stops at the first error) | 3.2 / 2.3 | 0.25 / 0.16 | 0.01 / 0.01 |
 | `collect_all` (keeps every error) | 3.6 / 2.5 | 3.5 / 2.4 | 2.7 / 2.0 |
+| `Result<int, enum>`: 3 steps of `and_then` | 5.4 / 6.8 | 5.3 / 6.7 | 3.9 / 4.9 |
+| `Diagnosed<int, enum>`: the same, with no warnings | 5.8 / 5.0 | 5.8 / 4.9 | 3.9 / 3.6 |
 
 - `Option`'s methods cost the same as `std::optional`'s with GCC. With Clang they cost up to 16%
   more than the hand-written loop, and up to 7% more than `std::optional`'s methods.
@@ -190,13 +234,16 @@ share of inputs that fail. Lower is better; differences under about 5% are noise
   loops where failures are common.
 - `collect` stops reading at the first error, so its per-input cost falls as errors get common;
   `collect_all` always reads everything.
+- A `Diagnosed` that doesn't warn costs up to 8% more than a `Result` with GCC, and with Clang
+  about a quarter less, as Clang compiles the `Result` chain into slower code. These two rows were
+  measured on 2026-12-25, the same way as the others.
 
 **Niche storage**: summing 1 Mi `Option<Fd>` (4 bytes each, with a `niche_traits`) takes
 **192 / 163 µs**, against **346 / 304 µs** for `std::optional<Fd>` (8 bytes each): half the
 memory, about 45% less time.
 
 **Generated code** (`benches/codegen.cpp`, `cx asm benches/codegen.cpp <function> --release`):
-`unwrap()` on an `Ok` takes 0.69 / 0.69 ns, a `map`/`and_then`/`map_err` chain 0.71 / 1.13 ns, and
+`value()` on an `Ok` takes 0.69 / 0.69 ns, a `transform`/`and_then`/`transform_error` chain 0.71 / 1.13 ns, and
 two `RESULT_TRY_ASSIGN` steps 1.38 / 1.60 ns. The same two steps written by hand take 2.85 / 1.60
 ns. Clang compiles both into the same instructions. GCC turns the hand-written second check into
 a branch, which the benchmark's one-in-eight failures make mispredict, and `RESULT_TRY_ASSIGN`'s
@@ -209,11 +256,21 @@ against 1.31 ns). Neither is faster in general.
 $ cx test                          # GoogleTest suite (debug)
 $ cx test --profile asan           # with AddressSanitizer and UBSan
 $ cx test --profile cxx23          # C++23: the std::expected interop
+$ cx test --profile tsan           # with ThreadSanitizer
 $ CXX=clang++ cx test --release --deny-warnings
-$ cx bench --profile release       # Google Benchmark; see Benchmarks above
+$ cx bench                         # Google Benchmark, release profile; see Benchmarks above
 $ cx doc --no-deps --open
 $ scripts/check-headers.sh         # each header alone, no exceptions/RTTI/format, include cost
 $ scripts/check-debuggers.sh       # the GDB printers
 $ scripts/check-module.sh          # import result;
 $ scripts/release.sh               # every check before a release; --publish to publish
+```
+
+The other builds run the same tests:
+
+```console
+$ cmake -B build && cmake --build build && ctest --test-dir build
+$ xmake f --tests=y && xmake && xmake test
+$ mcpp test
+$ conan create .                   # the package, and test_package/ against it
 ```

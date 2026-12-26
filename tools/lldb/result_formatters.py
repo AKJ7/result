@@ -1,5 +1,6 @@
 # LLDB summaries for the result library: Result, Option and Error print as Rust's Debug text,
-# e.g. `Ok(3)`, `Err("boom")`, `Some(3)`, `None`, `Error("outer: inner")`.
+# e.g. `Ok(3)`, `Err("boom")`, `Some(3)`, `None`, `Error("outer: inner")`; a Diagnosed as its
+# result and how many warnings it has, `Ok(3) [2 warnings]`.
 #
 # Load them from ~/.lldbinit (or a project's .lldbinit):
 #
@@ -78,11 +79,32 @@ def error_summary(value, _dict):
     return 'Error("%s")' % ": ".join(texts)
 
 
+def _count_warnings(value):
+    """How many warnings a Diagnosed or a Warnings has, counting those truncate_warnings dropped."""
+    value = value.GetNonSyntheticValue()
+    warnings = value.GetChildMemberWithName("warnings_")
+    dropped = value.GetChildMemberWithName("dropped_").GetValueAsUnsigned()
+    n = warnings.GetNumChildren() + dropped  # the std::vector's synthetic children: its elements
+    return "%d warning%s" % (n, "" if n == 1 else "s"), n
+
+
+def diagnosed_summary(value, _dict):
+    text = result_summary(value.GetNonSyntheticValue().GetChildMemberWithName("result_"), _dict)
+    count, n = _count_warnings(value)
+    return "%s [%s]" % (text, count) if n else text
+
+
+def warnings_summary(value, _dict):
+    return "Warnings(%s)" % _count_warnings(value)[0]
+
+
 def __lldb_init_module(debugger, _dict):
     for regex, function in (
         ("^result::Result<.+>$", "result_summary"),
         ("^result::Option<.+>$", "option_summary"),
         ("^result::BasicError<.+>$", "error_summary"),
+        ("^result::Diagnosed<.+>$", "diagnosed_summary"),
+        ("^result::Warnings<.+>$", "warnings_summary"),
     ):
         debugger.HandleCommand('type summary add -x "%s" -F %s.%s -w result' % (regex, __name__, function))
     debugger.HandleCommand("type category enable result")

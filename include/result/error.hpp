@@ -33,6 +33,13 @@
  */
 #pragma once
 
+// The library's local names (`R`, `E`, ...) can't know the globals of the file that includes it, so
+// MSVC's C4459 ("declaration hides global declaration") about them is noise.
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4459)
+#endif
+
 #include <cstddef>
 #include <cstdio>
 #include <iterator>
@@ -46,6 +53,7 @@
 #include <utility>
 #include <vector>
 
+#include "detail/located_format.hpp"
 #include "result.hpp"
 
 #if !RESULT_HAS_FORMAT
@@ -110,26 +118,6 @@ template <class From>
     }
 }
 
-/**
- * @brief A format string that also records where it was written, for `fail`.
- *
- * Its constructor is `consteval`, so the format string is checked at compile time as
- * `std::format`'s is.
- */
-template <class... Args>
-struct LocatedFormat {
-    /** @brief The checked format string. */
-    std::format_string<Args...> fmt;
-    /** @brief Where `fail` was called. */
-    std::source_location location;
-
-    template <class S>
-        requires std::convertible_to<const S&, std::string_view>
-    consteval LocatedFormat(const S& s, // NOLINT(google-explicit-constructor)
-                            std::source_location loc = std::source_location::current())
-        : fmt(s), location(loc) {}
-};
-
 } // namespace detail
 
 /**
@@ -193,6 +181,7 @@ public:
             node_->location = other.node_->location;
             node_->source = std::move(other.node_->source);
             node_->source_type = other.node_->source_type;
+            node_->notes = std::move(other.node_->notes);
             other.node_.reset();
         }
     }
@@ -302,6 +291,33 @@ public:
     [[nodiscard]] BasicError context(std::string message) const& { return BasicError(*this).context(std::move(message)); }
     ///@}
 
+    /**
+     * @brief The error with a note: a second, related problem that isn't its cause, such as a
+     * cleanup that failed after it (Java's "suppressed" exceptions).
+     *
+     * Notes come after the chain: `{}` prints `write failed: disk full (while releasing: close
+     * failed)`, and `{:#}` lists them under "Notes:". `result::bracket` adds one when both the work
+     * and the release fail.
+     *
+     * @param note the note.
+     * @return the error.
+     */
+    ///@{
+    [[nodiscard]] BasicError with_note(std::string note) && {
+        if (!node_) {
+            node_ = std::make_unique<Node>();
+        }
+        node_->notes.push_back(std::move(note));
+        return std::move(*this);
+    }
+    [[nodiscard]] BasicError with_note(std::string note) const& { return BasicError(*this).with_note(std::move(note)); }
+    ///@}
+
+    /** @brief The notes, in the order they were added (see `with_note`). */
+    [[nodiscard]] std::span<const std::string> notes() const noexcept RESULT_LIFETIMEBOUND {
+        return node_ ? std::span<const std::string>(node_->notes) : std::span<const std::string>();
+    }
+
     /** @brief The kind; `Kind{}` when none was set. */
     template <class K = Kind>
         requires(!std::is_void_v<K>)
@@ -353,7 +369,7 @@ public:
 
     /**
      * @brief The text of `std::format("{}", e)`: every message on one line, outermost first,
-     * separated by `": "`.
+     * separated by `": "`, then each note in parentheses.
      */
     [[nodiscard]] std::string to_string() const {
         std::string out;
@@ -363,12 +379,17 @@ public:
             }
             out += m;
         }
+        for (const std::string& n : notes()) {
+            out += " (";
+            out += n;
+            out += ')';
+        }
         return out;
     }
 
     /**
      * @brief The text of `std::format("{:#}", e)`: the outermost message, its causes numbered on
-     * their own lines, and where the error was created.
+     * their own lines, where the error was created, and the notes.
      *
      * @code
      * failed to parse `cx.toml`
@@ -395,6 +416,14 @@ public:
         if (loc.line() != 0) {
             std::format_to(std::back_inserter(out), "\n    at {}:{}", loc.file_name(), loc.line());
         }
+        const auto all_notes = notes();
+        if (!all_notes.empty()) {
+            out += "\n\nNotes:";
+            for (const std::string& n : all_notes) {
+                out += "\n    ";
+                out += n;
+            }
+        }
         return out;
     }
 
@@ -412,6 +441,7 @@ private:
         std::shared_ptr<const void> source;
         const void* source_type = nullptr;
         kind_type kind{};
+        std::vector<std::string> notes;
     };
 
     std::unique_ptr<Node> node_;
@@ -491,12 +521,11 @@ struct termination<BasicError<Kind>> {
     static int report(const BasicError<Kind>& e) {
         const std::string text = "Error: " + e.to_pretty_string() + "\n";
         std::fputs(text.c_str(), stderr);
-        if constexpr (!std::is_void_v<Kind>) {
-            if constexpr (detail::has_exit_code_of<Kind>) {
-                return static_cast<int>(exit_code_of(e.kind()));
-            }
+        if constexpr (!std::is_void_v<Kind> && detail::has_exit_code_of<Kind>) {
+            return static_cast<int>(exit_code_of(e.kind()));
+        } else {
+            return 1;
         }
-        return 1;
     }
 };
 
@@ -591,3 +620,7 @@ private:
     bool pretty_ = false;
 };
 /// @endcond
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif

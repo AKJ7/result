@@ -32,7 +32,7 @@ int main() {
 
     Option<int> big = lookup(stock, "apples").filter([](int n) { return n > 2; });
     std::printf("%s\n", std::format("{}", big).c_str());                                     // Some(3)
-    std::printf("%s\n", std::format("{}", lookup(stock, "plums").map([](int n) { return n * 2; })).c_str()); // None
+    std::printf("%s\n", std::format("{}", lookup(stock, "plums").transform([](int n) { return n * 2; })).c_str()); // None
     std::printf("%s\n", std::format("{}", total(stock)).c_str());                            // Some(7)
 
     auto plums = lookup(stock, "plums").ok_or(std::string("no plums")); // a Result

@@ -31,8 +31,13 @@ Result<int, std::string> add(const std::string& a, const std::string& b) {
 int main() {
     const std::vector<std::string> fields = {"1", "2", "3"};
     const auto total = result::sum(fields | std::views::transform(parse));
+    std::printf("%s %s\n", std::format("{}", total).c_str(), std::format("{}", add("2", "3")).c_str());
+#if defined(__cpp_lib_expected) // not with Clang 18 and libstdc++, even in C++23
     const std::expected<int, std::string> e = add("2", "x").to_expected();
-    std::printf("%s %s %s\n", std::format("{}", total).c_str(), std::format("{}", add("2", "3")).c_str(),
-                e.has_value() ? "?" : e.error().c_str());
-    return total == Ok(6) && !e.has_value() ? EXIT_SUCCESS : EXIT_FAILURE;
+    std::printf("%s\n", e.has_value() ? "?" : e.error().c_str());
+    if (e.has_value()) {
+        return EXIT_FAILURE;
+    }
+#endif
+    return total == Ok(6) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

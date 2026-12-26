@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "result",
+  "version": "1.5.0",
+  "description": "Rust's Result<T, E> for C++20: every method of std::result::Result, plus std::expected interop and a portable ? operator",
+  "homepage": "https://github.com/AKJ7/result",
+  "license": "MIT",
+  "features": {
+    "tests": {
+      "description": "Build the tests",
+      "dependencies": ["gtest"]
+    },
+    "benchmarks": {
+      "description": "Build the benchmarks",
+      "dependencies": ["benchmark"]
+    }
+  }
+}
