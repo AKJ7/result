@@ -1,6 +1,6 @@
 {
   "name": "result",
-  "version": "1.2.0",
+  "version": "1.5.0",
   "description": "Rust's Result<T, E> for C++20: every method of std::result::Result, plus std::expected interop and a portable ? operator",
   "homepage": "https://github.com/AKJ7/result",
   "license": "MIT",

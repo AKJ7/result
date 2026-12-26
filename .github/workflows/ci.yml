@@ -21,7 +21,6 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.allow-failure == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -52,12 +51,11 @@ jobs:
             os: macos-latest
             profiles: debug release asan cxx23
           # MSVC: the cxx23 profile passes a GCC-style flag, and MSVC has no UBSan.
-          # Allowed to fail until a run passes: cx.toml builds the test dependencies as C++20, so
-          # that cx 1.5.0 no longer adds their `-std:c++17` after the package's `-std:c++20`.
+          # cx.toml builds the test dependencies as C++20, so that cx 1.5.0 doesn't add their
+          # `-std:c++17` after the package's `-std:c++20`.
           - name: windows-msvc
             os: windows-latest
             profiles: debug release
-            allow-failure: true
     env:
       CXX: ${{ matrix.cxx }}
     steps:

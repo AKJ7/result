@@ -108,7 +108,7 @@ consumer:
 
 ```python
 def requirements(self):
-    self.requires("result/1.2.0")
+    self.requires("result/1.5.0")
 ```
 
 With the `CMakeDeps` generator, `find_package(result CONFIG REQUIRED)` and `result::result` work as

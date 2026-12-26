@@ -113,7 +113,7 @@ described in `docs/build-systems.md`:
 | Build system | Use it with |
 | --- | --- |
 | CMake 3.23+ | `find_package(result CONFIG REQUIRED)`, `FetchContent` or `add_subdirectory`; link `result::result` |
-| Conan 2 | `conan create .`, then `requires("result/1.2.0")` |
+| Conan 2 | `conan create .`, then `requires("result/1.5.0")` |
 | vcpkg | `vcpkg install result --overlay-ports=<checkout>/ports` |
 | xmake | `includes("<checkout>")` and `add_deps("result")` |
 | mcpp | `akj7.result = { git = "https://github.com/AKJ7/result", tag = "<tag>" }`, then `import result;` |
@@ -124,8 +124,7 @@ described in `docs/build-systems.md`:
   Apple Clang (with libc++), in C++20 and C++23, with AddressSanitizer and UBSan, and the
   maintainer's machine adds GCC 15 and Clang 21. GCC 13 and Clang 18 are the oldest supported. The
   `std::expected` interop needs C++23 and a standard library that has it (not Clang 18 with
-  libstdc++). MSVC isn't verified yet: CI builds and tests with it, but its job may still
-  fail.
+  libstdc++). CI also tests every change with MSVC (Visual Studio 2026), in C++20.
 - **`RESULT_TRY`**, the expression form of `?`, needs GCC or Clang; elsewhere it is a compile
   error that names `RESULT_TRY_ASSIGN`, `RESULT_TRY_VOID` and `co_await`, which work everywhere.
 - **Debuggers:** `tools/gdb/result_printers.py`, `tools/lldb/result_formatters.py` and
