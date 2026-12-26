@@ -1,11 +1,13 @@
 # result
 
-Rust's [`std::result::Result<T, E>`](https://doc.rust-lang.org/std/result/enum.Result.html)
-for C++20: every method with the same meaning, a portable `?` operator, collecting ranges,
-`std::format` support, and conversions to and from `std::expected`, exceptions and error codes.
-Also Rust's `Option<T>`, and an error type with context in the style of anyhow.
-Header-only and without dependencies; built with cx, and usable from CMake, Conan, vcpkg, xmake
-and mcpp.
+Error handling for C++20 with return values instead of exceptions. A function returns a
+`Result<T, E>`: either its value or its error. The compiler warns when a caller ignores it, one
+macro passes an error up, and steps chain without nested `if`s.
+
+The library adds what `std::expected` leaves to you: early return on error, an error type that
+carries context, an `Option`, collecting over ranges, and conversions to and from `std::expected`,
+exceptions and error codes. It is header-only, has no dependencies, and works with cx, CMake, Conan,
+vcpkg, xmake and mcpp.
 
 ```cpp
 #include <result/result.hpp>
@@ -15,7 +17,7 @@ using result::Result, result::Ok, result::Err;
 Result<int, std::string> parse_port(std::string_view s);
 
 Result<Config, std::string> load(std::string_view text) {
-    RESULT_TRY_ASSIGN(int port, parse_port(text));       // Rust's `let port = parse_port(text)?;`
+    RESULT_TRY_ASSIGN(int port, parse_port(text));       // declares port, or returns the error
     return Ok(Config{port});
 }
 
@@ -24,26 +26,32 @@ int port = parse_port(arg)
                .value_or(8080);
 ```
 
+The design comes from Rust's `Result`, `Option` and `?`. You don't need to know Rust to use it: the
+methods also have the names of `std::expected` and `std::optional`. If you do know it,
+`docs/rust-to-cpp.md` lists the C++ form of every item.
+
 ## Features
 
-- **Rust's `Result`, complete.** Every method of `std::result::Result` with the same name and
-  meaning (`map`, `and_then`, `unwrap_or_else`, `inspect_err`, `transpose`, `flatten`, ...), its
-  traits (comparison, hashing, `Debug` formatting, iteration, `collect`, `sum`, `product`) and
-  Rust's panic messages. `Result<void, E>` and `Result<T&, E>` work. See
-  `docs/rust-to-cpp.md` for every item.
-- **Rust's `?`, portable.** `RESULT_TRY_ASSIGN(auto x, f());` on every compiler, the expression
-  `RESULT_TRY(f())` on GCC and Clang, and `co_await f()` in coroutines. It works on `Result`,
-  `std::expected` (C++23), `std::optional`, `result::Option` and any type you teach it with
-  `result::try_traits`. Errors convert like Rust's `From`. Examples: `try`, `coroutine`,
-  `try_anything`, `propagate`.
-- **Rust's `Option`.** `result::Option<T>` with every method (`filter`, `zip`, `xor_`, `take_if`,
-  `get_or_insert_with`, ...), `Some` and `None`, `Option<T&>`, and `?`. It converts to and from
-  `std::optional` and has its method names, so it can replace one. Example: `option_type`.
-- **Errors with context, like anyhow.** `result::Error` holds a chain of messages and where the
-  error started, in one pointer. `fail("unknown flag `{}`", f)` checks its format string at
-  compile time, `RESULT_ENSURE` and `RESULT_BAIL` are `ensure!` and `bail!`, `r.context("...")`
-  adds a message, and exceptions, `std::error_code` and formattable errors convert into it. `{:#}`
-  prints the whole chain. Examples: `errors`, `exit_codes`.
+- **A complete `Result`.** Transform it, chain it, inspect it, compare it, hash it, print it or loop
+  over it, with `transform`, `and_then`, `or_else`, `value_or`, `inspect_err`, `match` and many more.
+  `Result<void, E>` and `Result<T&, E>` work, also in `constexpr` code. Examples: `basics`, `map`,
+  `and_then`.
+- **Early return on error.** `RESULT_TRY_ASSIGN(auto x, f());` on every compiler, the expression
+  `RESULT_TRY(f())` on GCC and Clang, and `co_await f()` in coroutines. They work on `Result`,
+  `std::expected` (C++23), `std::optional`, `result::Option` and any type you describe with
+  `result::try_traits`, and convert the error to the type your function returns. Examples: `try`,
+  `coroutine`, `try_anything`, `propagate`.
+- **Errors with context.** `result::Error` holds a chain of messages and where the error started, in
+  one pointer. `fail("unknown flag `{}`", f)` makes one, with its format string checked at compile
+  time; `RESULT_ENSURE(cond, ...)` returns one unless a condition holds; `r.context("...")` adds a
+  message. Exceptions, `std::error_code` and formattable errors convert into it, and `{:#}` prints
+  the whole chain. Examples: `errors`, `exit_codes`.
+- **An `Option` with more than `std::optional`.** `result::Option<T>` adds `filter`, `zip`, `xor_`,
+  `take_if`, `get_or_insert_with`, references (`Option<T&>`) and early return. It converts to and
+  from `std::optional` and has its method names, so it can replace one. Example: `option_type`.
+- **Ranges of results.** `result::collect<std::vector<T>>(range)` gives every value or the first
+  error, and `sum` and `product` do the same for totals; `partition` separates the values from the
+  errors. Examples: `collect_simple`, `collect`.
 - **Every error at once.** `result::collect_all` and `result::zip_all` keep every error instead of
   the first, for validation, and `Error::join` merges them. Example: `validate`.
 - **Fewer lambdas in chains.** `r.and_also(validate)`, `r.ensure(pred, err)`,
@@ -62,18 +70,25 @@ int port = parse_port(arg)
 - **Deferred work.** `result::lazy(f)` composes a step without running it, then `retry`s it with a
   backoff, or `memoize`s it so it runs once (and again after an error), also across threads.
   Example: `retry`.
-- **`main` and exit codes.** `RESULT_MAIN(run)` exits like Rust's `main`. `BasicError<Kind>` gives
-  errors a kind (the innermost one wins), and `exit_code_of(kind)` or a `result::termination<E>`
-  specialization turns it into the exit status. Example: `exit_codes`.
+- **`main` and exit codes.** `RESULT_MAIN(run)` defines a `main` that calls `run`, prints its
+  error and exits with 1. `BasicError<Kind>` gives errors a kind (the innermost one wins), and
+  `exit_code_of(kind)` or a `result::termination<E>` specialization turns it into the exit status.
+  Example: `exit_codes`.
 - **Interop.** `std::expected` (C++23) both ways and its method names, exceptions
   (`result::try_call`, `r.unwrap_or_throw()`), `errno` and `std::errc` (`result::from_errno`,
   `result::from_errc(std::from_chars(...))`). Examples: `interop`, `exceptions`, `optional`.
-- **Small and fast.** `?` costs the same as hand-written error codes, `and_then` the same as
-  `std::expected`'s, and both far less than exceptions once errors happen (see Benchmarks below).
+- **Small and fast.** `RESULT_TRY_ASSIGN` costs the same as hand-written error codes, `and_then` the
+  same as `std::expected`'s, and both far less than exceptions once errors happen (see Benchmarks
+  below).
   `Option<T&>` is one pointer, and `result::niche_traits` makes `Option<T>` and
-  `Result<void, E>` as small as `T` and `E`, like Rust's niche optimization. Example: `niche`.
+  `Result<void, E>` as small as `T` and `E`, by using a value that `T` never has. Example: `niche`.
 - **Formatting.** `std::format("{}", r)`, `std::cout << r` and their wide versions print `Ok(3)`,
   `Err("boom")`, `Some(3)`, `None`. Examples: `basics`, `wide_format`.
+- **Test helpers.** `<result/testing.hpp>` has GoogleTest assertions that print the error
+  (`RESULT_EXPECT_OK(f())`, `RESULT_ASSERT_OK_AND_ASSIGN(auto x, f())`) and, for GoogleMock's
+  `EXPECT_THAT`, the matchers `IsOk(m)`, `IsErr(m)`, `IsSome(m)`, `HasMessage(m)`, `HasKind(k)` and
+  `HasContext(m)` in `result::matchers`. Only tests include it, so the library needs no GoogleTest.
+  Example: `testing`.
 - **Tooling.** Debugger views for GDB, LLDB and Visual Studio; Clang `-Wdangling` warnings for
   references into temporaries; and `import result;` as a C++20 module (see below).
 
@@ -86,15 +101,16 @@ result = "^1"
 
 - Include `<result/result.hpp>`, and `<result/option.hpp>`, `<result/error.hpp>`,
   `<result/coro.hpp>`, `<result/bracket.hpp>`, `<result/lazy.hpp>` or `<result/diagnosed.hpp>`
-  for those parts. Make
-  values with `Ok(x)`, `Ok()` (for `Result<void, E>`) and `Err(e)`. A bare value doesn't
+  for those parts, and `<result/testing.hpp>` in tests.
+- Make values with `Ok(x)`, `Ok()` (for `Result<void, E>`) and `Err(e)`. A bare value doesn't
   convert, so `Result<int, int>` is never ambiguous.
-- Rust's names are kept. Only `and`, `or` and `xor` are renamed, to `and_`, `or_` and `xor_`,
-  because they are C++ keywords.
+- Many methods have two names: the standard library's (`value`, `transform`, `value_or`) and Rust's
+  (`unwrap`, `map`, `unwrap_or`). Use either. `and_`, `or_` and `xor_` end in an underscore because
+  the plain words are C++ keywords.
 - On a temporary (or `std::move(r)`) methods move the payload out; on a named `Result` they pass
   it by reference and leave the `Result` unchanged. `r.as_ref()` borrows explicitly.
-- A failed `value()`/`expect` panics with Rust's message: by default it throws
-  `result::BadResultAccess`, or prints and aborts without exceptions (`RESULT_NO_EXCEPTIONS`).
+- Calling `value()` or `expect` on an error is a bug in the caller, and panics with the error's text
+  and the caller's location: by default it throws `result::BadResultAccess`, or prints and aborts without exceptions (`RESULT_NO_EXCEPTIONS`).
   `result::set_panic_handler` installs your own.
 - Members that only copy, move or compare payloads (`ok`, `value_or`, `and_`, `==`, the
   constructors, ...) are `noexcept` whenever those operations are, so `Result<int, Code>` and
@@ -116,7 +132,7 @@ described in `docs/build-systems.md`:
 | Conan 2 | `conan create .`, then `requires("result/1.5.0")` |
 | vcpkg | `vcpkg install result --overlay-ports=<checkout>/ports` |
 | xmake | `includes("<checkout>")` and `add_deps("result")` |
-| mcpp | `akj7.result = { git = "https://github.com/AKJ7/result", tag = "<tag>" }`, then `import result;` |
+| mcpp | `mcpp add akj7.result@1.5.0` (from the mcpp index), then `import result;` |
 
 ## Compilers, debuggers and modules
 
@@ -125,7 +141,7 @@ described in `docs/build-systems.md`:
   maintainer's machine adds GCC 15 and Clang 21. GCC 13 and Clang 18 are the oldest supported. The
   `std::expected` interop needs C++23 and a standard library that has it (not Clang 18 with
   libstdc++). CI also tests every change with MSVC (Visual Studio 2026), in C++20.
-- **`RESULT_TRY`**, the expression form of `?`, needs GCC or Clang; elsewhere it is a compile
+- **`RESULT_TRY`**, the form that is an expression, needs GCC or Clang; elsewhere it is a compile
   error that names `RESULT_TRY_ASSIGN`, `RESULT_TRY_VOID` and `co_await`, which work everywhere.
 - **Debuggers:** `tools/gdb/result_printers.py`, `tools/lldb/result_formatters.py` and
   `tools/natvis/result.natvis` show a `Result` as `Ok(3)`, an `Option` as `Some(3)`, an
@@ -151,7 +167,7 @@ Each is one small program; run it with `cx run --example <name>`.
 | `divide` | a function that can fail, and `match` |
 | `map` | `transform`, `transform_error`, `map_or` |
 | `and_then` | chaining steps that can fail |
-| `try` | `RESULT_TRY_ASSIGN`, Rust's `?` |
+| `try` | `RESULT_TRY_ASSIGN`: returning early on an error |
 | `void_result` | `Result<void, E>` |
 | `optional` | `ok()`, `err()`, `result::ok_or` |
 | `references` | `as_ref()` and `Result<T&, E>` |
@@ -161,16 +177,17 @@ Each is one small program; run it with `cx run --example <name>`.
 | `compare` | `==` and sorting |
 | `panic` | what a failed `expect` does |
 | `exceptions` | `result::try_call` around throwing code |
-| `coroutine` | `co_await` as `?` |
-| `option_type` | `result::Option`, `Some`, `None`, and `?` on an `Option` |
+| `coroutine` | `co_await` as an early return |
+| `option_type` | `result::Option`, `Some`, `None`, and early return with an `Option` |
 | `errors` | `result::Error`: `fail`, `RESULT_ENSURE`, `.context()`, `collect_all` |
-| `try_anything` | `?` on `std::optional`, `std::expected` (with `--profile cxx23`) and a type of your own |
+| `try_anything` | `RESULT_TRY_ASSIGN` on `std::optional`, `std::expected` (with `--profile cxx23`) and a type of your own |
 | `propagate` | `std::move(r).propagate()`: returning an error without a macro |
 | `validate` | every problem at once: `zip_all`, `collect_all`, `Error::join` |
 | `combinators` | `and_also`, `ensure`, `recover<T>`, `and_then_some`, `first_ok`, `with_ec` |
 | `write_file` | `result::bracket`: an atomic write that reports a failed `close` and cleans up |
 | `retry` | `result::lazy`: a flaky step retried with a backoff, and a memoised config |
 | `diagnosed` | `result::Diagnosed`: a config parser that warns and keeps going; `report` and `deny_warnings` |
+| `testing` | `<result/testing.hpp>`: assertions that print the error, and matchers for `EXPECT_THAT` |
 | `exit_codes` | `BasicError<Kind>`, `exit_code_of` and `RESULT_MAIN`: `cx run --example exit_codes -- --fetch` |
 | `niche` | `niche_traits`: `Option<T>` and `Result<void, E>` without a flag |
 | `wide_format` | `std::format(L"{}", r)` and `std::wcout << r` |
@@ -196,13 +213,13 @@ share of inputs that fail. Lower is better; differences under about 5% are noise
 | `std::expected`, `and_then` (C++23) | 5.6 / 5.2 | 5.9 / 5.1 | 3.4 / 3.0 |
 | Exceptions | 4.8 / 5.2 | 12.1 / 11.5 | 463.7 / 376.5 |
 
-- `?` costs the same as error codes, with both compilers. `and_then` costs the same as
-  `std::expected`'s `and_then`; with Clang, both chains cost about 10% more than `?`.
+- `RESULT_TRY_ASSIGN` costs the same as error codes, with both compilers. `and_then` costs the same as
+  `std::expected`'s `and_then`; with Clang, both chains cost about 10% more than it.
 - `co_await` costs about twice as much as `RESULT_TRY_ASSIGN`: each call is a coroutine, with a
   frame. Frames are recycled per thread, so a call doesn't reach the heap, but the coroutine
   machinery remains: use it for convenience, not in hot loops.
 - Exceptions are cheapest when nothing fails, and more than 100 times slower than error codes or
-  `?` when half the inputs fail.
+  `RESULT_TRY_ASSIGN` when half the inputs fail.
 
 **New features** (`benches/features.cpp`), per input:
 
@@ -226,7 +243,7 @@ share of inputs that fail. Lower is better; differences under about 5% are noise
 - With GCC 15, a `const std::optional` local can make a loop twice as slow: GCC stores it to the
   stack in two parts and reads it back in one, which stalls the CPU. `const` locals of `Option`
   and `Result` don't hit this.
-- `?` on a `std::expected` costs the same as writing the early returns by hand with GCC, and up
+- `RESULT_TRY_ASSIGN` on a `std::expected` costs the same as writing the early returns by hand with GCC, and up
   to 10% more with Clang.
 - `result::Error` costs nothing extra while nothing fails with GCC, and about 1.6 times an enum
   error with Clang, as its `Result` isn't trivially copyable. A failure costs 60 to 70 ns: the

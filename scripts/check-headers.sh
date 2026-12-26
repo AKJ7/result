@@ -4,7 +4,8 @@
 #   1. each public header compiles on its own, warning-free (-Wall -Wextra -Wpedantic -Werror);
 #   2. tests/headers/smoke.cpp builds and runs in C++20 and C++23, with -fno-exceptions -fno-rtti,
 #      with RESULT_NO_FORMAT, and without GNU statement expressions (as on MSVC);
-#   3. <result/error.hpp> stops with its own #error under RESULT_NO_FORMAT, RESULT_TRY with a
+#   3. <result/error.hpp> stops with its own #error under RESULT_NO_FORMAT, <result/testing.hpp>
+#      with one when GoogleTest is missing, RESULT_TRY with a
 #      clear static_assert without statement expressions, misused combinators (merge, with_ec,
 #      recover<T>, and_also, ensure) with a static_assert that names them, and `?` that would drop
 #      a Diagnosed's warnings with one that names the alternatives;
@@ -63,6 +64,14 @@ if msg=$(echo '#include <result/error.hpp>' | "$cxx" -std=c++20 -Iinclude -DRESU
     fail "<result/error.hpp> compiled with RESULT_NO_FORMAT"
 fi
 grep -q "needs <format>" <<<"$msg" || fail "<result/error.hpp>'s RESULT_NO_FORMAT error is missing: $msg"
+# <result/testing.hpp> needs GoogleTest, so the test suite compiles it (tests/testing*.cpp include it
+# first); here it must say what is missing.
+if ! echo '#include <gtest/gtest.h>' | "$cxx" -std=c++20 -x c++ -E - >/dev/null 2>&1; then
+    if msg=$(echo '#include <result/testing.hpp>' | "$cxx" -std=c++20 -Iinclude -x c++ -fsyntax-only - 2>&1); then
+        fail "<result/testing.hpp> compiled without GoogleTest"
+    fi
+    grep -q "needs GoogleTest" <<<"$msg" || fail "<result/testing.hpp>'s error about GoogleTest is missing: $msg"
+fi
 src='#include <result/result.hpp>
 result::Result<int, int> f(result::Result<int, int> r) { return result::Ok(RESULT_TRY(r)); }'
 if msg=$(echo "$src" | "$cxx" -std=c++20 -Iinclude -DRESULT_HAS_STATEMENT_EXPRESSIONS=0 -x c++ -fsyntax-only - 2>&1); then

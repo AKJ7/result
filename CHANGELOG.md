@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `<result/testing.hpp>`: GoogleTest helpers for code that returns a `Result`. `RESULT_EXPECT_OK`,
+  `RESULT_ASSERT_OK`, `RESULT_EXPECT_ERR` and `RESULT_ASSERT_ERR` print the error (a `result::Error`
+  with its causes and location) or the value when they fail, and `RESULT_ASSERT_OK_AND_ASSIGN(decl,
+  expr)` also declares the value. They accept everything `?` does, and `Diagnosed`. The matchers
+  `IsOk`, `IsErr`, `IsSome`, `IsNone`, `HasMessage`, `HasKind` and `HasContext`, in
+  `result::matchers`, work with GoogleMock's `EXPECT_THAT`. No other header includes it, so the
+  library still has no dependencies. Example: `testing`.
+
+### Changed
+
+- The README and the package description describe the library in C++ terms first; `docs/rust-to-cpp.md` maps it to Rust's.
+- The mcpp package `akj7.result` is in the mcpp index: `mcpp add akj7.result@1.5.0`.
+
 ## 1.5.0 - 2026-12-26
 
 ### Added

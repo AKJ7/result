@@ -17,8 +17,8 @@ from conan.tools.files import copy, load
 class ResultConan(ConanFile):
     name = "result"
     description = (
-        "Rust's Result<T, E> for C++20: every method of std::result::Result, "
-        "plus std::expected interop and a portable ? operator"
+        "Error handling for C++20: Result, Option and errors with context, "
+        "with early return and std::expected interop"
     )
     license = "MIT"
     author = "AKJ7"

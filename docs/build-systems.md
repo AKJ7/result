@@ -80,7 +80,7 @@ $ cmake --install build --prefix <dir>
 | Option | Default | Effect |
 | --- | --- | --- |
 | `RESULT_BUILD_TESTS` | on at the top level | one GoogleTest program per `tests/*.cpp`, registered with CTest |
-| `RESULT_BUILD_EXAMPLES` | off | one program per `examples/*.cpp`, `example_<name>` |
+| `RESULT_BUILD_EXAMPLES` | off | one program per `examples/*.cpp`, `example_<name>` (`testing` only together with the tests) |
 | `RESULT_BUILD_BENCHMARKS` | off | one program per `benches/*.cpp`, `bench_<name>` |
 | `RESULT_WARNINGS_AS_ERRORS` | off | `-Werror` (`/WX`) for the programs above |
 | `RESULT_INSTALL` | on at the top level | the install rules |
@@ -88,8 +88,8 @@ $ cmake --install build --prefix <dir>
 
 The tests, examples and benchmarks build with the warnings of cx's `strict` lint level. The tests
 use an installed GoogleTest (1.14 or newer) when `find_package(GTest)` finds one, and otherwise
-download v1.17.0; the benchmarks do the same with Google Benchmark (1.8 or newer, else v1.10.0).
-Every test file is its own program, as with cx: `no_format.cpp` and `panic_abort.cpp` define
+download v1.17.0, with GoogleMock (without it, `testing_matchers.cpp` is skipped); the benchmarks do the same with Google Benchmark (1.8 or newer, else v1.10.0).
+Every test file is its own program, as with cx: `no_format.cpp`, `panic_abort.cpp` and `testing_minimal.cpp` define
 `RESULT_NO_FORMAT` and `RESULT_NO_EXCEPTIONS`, which every translation unit of a program must agree
 on.
 
@@ -178,10 +178,14 @@ xmake's package repository, and build with the same warnings as with CMake.
 *is* the module: its library root is `modules/result.cppm`. It also exports `include/`, so its
 consumers can include the headers instead of importing.
 
+The package is in the [mcpp index](https://mcpplibs.github.io/mcpp-index/), so
+`mcpp add akj7.result@1.5.0` adds it:
+
 ```toml
 [dependencies]
+akj7.result = "1.5.0"   # any 1.x from 1.5.0 on
+# or, from git or a checkout:
 akj7.result = { git = "https://github.com/AKJ7/result", tag = "<tag>" }
-# or, from a checkout:
 akj7.result = { path = "<checkout>" }
 ```
 
@@ -193,7 +197,7 @@ import result;
 mcpp compiles a module graph at one standard, the root package's, so the module follows the
 consumer's `standard` (C++23 gives the `std::expected` interop). The package's identity is
 `akj7.result`: the namespace is the dotted part, and a bare `result` would mean the default
-`mcpplibs` namespace. It isn't in the mcpp package index.
+`mcpplibs` namespace.
 
 Building and testing this repository:
 
