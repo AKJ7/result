@@ -200,6 +200,23 @@ TEST(TestingTypes, DiagnosedListsItsWarnings) {
     EXPECT_EQ(value, 3);
 }
 
+// The value comes out of a temporary Diagnosed: a declared reference must keep it alive. The strings
+// are too long for the small-string buffer, so that the asan profile sees a dangling one.
+TEST(TestingAssign, ReferencesToTheValueOfATemporaryDiagnosed) {
+    const std::string expected(100, 'x');
+    const auto make = [&] {
+        result::Diagnosed<std::string, std::string> d = Ok(expected);
+        d.warn("careful");
+        return d;
+    };
+    RESULT_ASSERT_OK_AND_ASSIGN(const std::string& by_const_ref, make());
+    RESULT_ASSERT_OK_AND_ASSIGN(auto&& by_auto_ref, make());
+    RESULT_ASSERT_OK_AND_ASSIGN(const std::string by_value, make());
+    EXPECT_EQ(by_const_ref, expected);
+    EXPECT_EQ(by_auto_ref, expected);
+    EXPECT_EQ(by_value, expected);
+}
+
 #if defined(__cpp_lib_expected)
 TEST(TestingTypes, Expected) {
     using X = std::expected<int, std::string>;

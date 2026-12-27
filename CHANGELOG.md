@@ -16,6 +16,11 @@
 
 - The README and the package description describe the library in C++ terms first; `docs/rust-to-cpp.md` maps it to Rust's.
 - The mcpp package `akj7.result` is in the mcpp index: `mcpp add akj7.result@1.5.0`.
+- CI also builds, installs and uses the library with CMake (Linux, macOS and Windows), Conan, vcpkg,
+  xmake and mcpp, runs the tests of `<result/testing.hpp>` with GoogleTest 1.12.0, the oldest it
+  supports, and compares the API with the last release.
+- `scripts/release.sh` checks the API against the last git tag (`scripts/check-semver.sh`), and its
+  dry run no longer needs a configured registry.
 
 ## 1.5.0 - 2026-12-26
 

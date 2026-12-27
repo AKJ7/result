@@ -280,6 +280,8 @@ $ cx doc --no-deps --open
 $ scripts/check-headers.sh         # each header alone, no exceptions/RTTI/format, include cost
 $ scripts/check-debuggers.sh       # the GDB printers
 $ scripts/check-module.sh          # import result;
+$ scripts/check-googletest.sh      # <result/testing.hpp> with the oldest supported GoogleTest
+$ scripts/check-semver.sh          # the API against the last release (needs Clang)
 $ scripts/release.sh               # every check before a release; --publish to publish
 ```
 
