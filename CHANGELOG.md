@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.6.0 - 2026-12-27
+
+### Added
+
+- `<result/testing.hpp>`: GoogleTest helpers for code that returns a `Result`. `RESULT_EXPECT_OK`,
+  `RESULT_ASSERT_OK`, `RESULT_EXPECT_ERR` and `RESULT_ASSERT_ERR` print the error (a `result::Error`
+  with its causes and location) or the value when they fail, and `RESULT_ASSERT_OK_AND_ASSIGN(decl,
+  expr)` also declares the value. They accept everything `?` does, and `Diagnosed`. The matchers
+  `IsOk`, `IsErr`, `IsSome`, `IsNone`, `HasMessage`, `HasKind` and `HasContext`, in
+  `result::matchers`, work with GoogleMock's `EXPECT_THAT`. No other header includes it, so the
+  library still has no dependencies. Example: `testing`.
+
+### Changed
+
+- The README and the package description describe the library in C++ terms first; `docs/rust-to-cpp.md` maps it to Rust's.
+- The mcpp package `akj7.result` is in the mcpp index: `mcpp add akj7.result@1.5.0`.
+- CI also builds, installs and uses the library with CMake (Linux, macOS and Windows), Conan, vcpkg,
+  xmake and mcpp, runs the tests of `<result/testing.hpp>` with GoogleTest 1.12.0, the oldest it
+  supports, and compares the API with the last release.
+- `scripts/release.sh` checks the API against the last git tag (`scripts/check-semver.sh`), and its
+  dry run no longer needs a configured registry.
+
 ## 1.5.0 - 2026-12-26
 
 ### Added

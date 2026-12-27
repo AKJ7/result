@@ -20,7 +20,7 @@ set(_result_version "${CMAKE_MATCH_1}")
 
 project(result
   VERSION "${_result_version}"
-  DESCRIPTION "Rust's Result<T, E> for C++20"
+  DESCRIPTION "Error handling for C++20: Result, Option and errors with context, with early return and std::expected interop"
   HOMEPAGE_URL "https://github.com/AKJ7/result"
   LANGUAGES CXX)
 
@@ -63,7 +63,8 @@ target_sources(result INTERFACE
     include/result/lazy.hpp
     include/result/macros.hpp
     include/result/option.hpp
-    include/result/result.hpp)
+    include/result/result.hpp
+    include/result/testing.hpp)
 
 # --- Installation: headers, the CMake package, the module interface unit and the debugger support
 
@@ -125,7 +126,7 @@ if(RESULT_BUILD_TESTS)
   find_package(GTest 1.14 CONFIG QUIET)
   if(NOT GTest_FOUND)
     set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-    set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+    set(BUILD_GMOCK ON CACHE BOOL "" FORCE)
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
     FetchContent_Declare(googletest
       GIT_REPOSITORY https://github.com/google/googletest
@@ -143,7 +144,8 @@ if(RESULT_BUILD_TESTS)
     get_filename_component(name "${source}" NAME_WE)
     result_add_program("test_${name}" "${source}")
     target_include_directories("test_${name}" PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-    target_link_libraries("test_${name}" PRIVATE GTest::gtest_main)
+    target_link_libraries("test_${name}" PRIVATE
+      GTest::gtest_main $<TARGET_NAME_IF_EXISTS:GTest::gmock>)
     gtest_discover_tests("test_${name}" DISCOVERY_MODE PRE_TEST)
   endforeach()
 endif()
@@ -152,7 +154,15 @@ if(RESULT_BUILD_EXAMPLES)
   file(GLOB _result_examples CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/examples/*.cpp")
   foreach(source IN LISTS _result_examples)
     get_filename_component(name "${source}" NAME_WE)
+    # The `testing` example is a test suite: it needs the GoogleTest and GoogleMock of the tests.
+    if(name STREQUAL "testing" AND NOT TARGET GTest::gmock)
+      message(STATUS "result: skipping the example `testing`, which needs RESULT_BUILD_TESTS and GoogleMock")
+      continue()
+    endif()
     result_add_program("example_${name}" "${source}")
+    if(name STREQUAL "testing")
+      target_link_libraries("example_${name}" PRIVATE GTest::gtest GTest::gmock)
+    endif()
   endforeach()
 endif()
 

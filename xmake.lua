@@ -18,7 +18,7 @@ option("benchmarks", {default = false, description = "Build the benchmarks"})
 option("werror", {default = false, description = "Treat warnings as errors in the tests, examples and benchmarks"})
 
 if has_config("tests") then
-    add_requires("gtest", {configs = {main = true, gmock = false}})
+    add_requires("gtest", {configs = {main = true, gmock = true}})
 end
 if has_config("benchmarks") then
     add_requires("benchmark")
@@ -70,9 +70,16 @@ end
 
 if has_config("examples") then
     for _, source in ipairs(os.files(path.join(os.scriptdir(), "examples", "*.cpp"))) do
-        program("example_" .. path.basename(source), source)
-            set_default(true)
-        target_end()
+        -- The `testing` example is a test suite: it needs the GoogleTest package of the tests.
+        local testing = path.basename(source) == "testing"
+        if not testing or has_config("tests") then
+            program("example_" .. path.basename(source), source)
+                set_default(true)
+                if testing then
+                    add_packages("gtest")
+                end
+            target_end()
+        end
     end
 end
 

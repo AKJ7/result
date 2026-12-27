@@ -14,10 +14,12 @@
 #   4. the consumer project (consumer/) builds and runs;
 #   5. the headers in other configurations and their include cost (scripts/check-headers.sh),
 #      the GDB printers (scripts/check-debuggers.sh) and the module (scripts/check-module.sh),
-#      with GCC and Clang;
+#      and <result/testing.hpp> with the oldest GoogleTest (scripts/check-googletest.sh), with GCC
+#      and Clang;
 #   6. `cx doc` has no warnings;
-#   7. `cx semver-check` against the last published version (skipped for the first release);
-#   8. `cx publish --dry-run`, then with --publish: `cx publish` and the git tag.
+#   7. the API is compatible with the last tagged release (scripts/check-semver.sh);
+#   8. `cx publish --dry-run`, then with --publish: `cx publish` and the git tag. Without a registry,
+#      the dry run uses the index that step 7 made; --publish needs one, and step 1 checks it.
 
 set -euo pipefail
 
@@ -33,7 +35,7 @@ while [[ $# -gt 0 ]]; do
         shift
         ;;
     -h | --help)
-        sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
     *)
@@ -61,6 +63,14 @@ for manifest in vcpkg.json ports/result/vcpkg.json; do
     grep -q "\"version\": \"$version\"" "$manifest" || fail "$manifest doesn't have version $version"
 done
 grep -q "^version *= \"$version\"" mcpp.toml || fail "mcpp.toml doesn't have version $version"
+if ! registry_log=$(cx publish "${registry_args[@]}" --dry-run --no-verify --no-semver-check 2>&1); then
+    if ! $publish && grep -q "no package registry is configured" <<<"$registry_log"; then
+        registry_args=(--index target/semver/index)
+    else
+        echo "$registry_log" >&2
+        fail "cx can't publish this package"
+    fi
+fi
 
 for cxx in g++ clang++; do
     for profile in debug release asan cxx23; do
@@ -92,11 +102,12 @@ step "consumer project"
 (cd consumer && cx run -q)
 
 for cxx in g++ clang++; do
-    step "headers, debuggers and module: $cxx"
+    step "headers, debuggers, module and GoogleTest: $cxx"
     CXX=$cxx scripts/check-headers.sh
     CXX=$cxx scripts/check-debuggers.sh
     rm -rf target/module-check
     CXX=$cxx scripts/check-module.sh
+    CXX=$cxx scripts/check-googletest.sh
 done
 
 step "documentation"
@@ -107,21 +118,15 @@ if grep -q warning <<<"$doc_log"; then
 fi
 
 step "semver check"
-if semver_log=$(cx semver-check "${registry_args[@]}" 2>&1); then
-    echo "$semver_log"
-elif grep -qiE 'no (older|published) version|not (found|in the registry)' <<<"$semver_log"; then
-    echo "no published version to compare with: skipped"
-else
-    echo "$semver_log" >&2
-    fail "cx semver-check failed"
-fi
+scripts/check-semver.sh
 
 step "publish (dry run)"
-cx publish "${registry_args[@]}" --dry-run
+# Without its own API check: the step above did it, without cx's false alarm about lambdas.
+cx publish "${registry_args[@]}" --dry-run --no-semver-check
 
 if $publish; then
     step "publish"
-    cx publish "${registry_args[@]}"
+    cx publish "${registry_args[@]}" --no-semver-check
     git tag -a "v$version" -m "result $version"
     echo "tagged v$version; push it with: git push origin v$version"
 else
