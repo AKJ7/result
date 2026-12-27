@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
   "name": "result",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Error handling for C++20: Result, Option and errors with context, with early return and std::expected interop",
   "homepage": "https://github.com/AKJ7/result",
   "license": "MIT",

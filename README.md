@@ -129,7 +129,7 @@ described in `docs/build-systems.md`:
 | Build system | Use it with |
 | --- | --- |
 | CMake 3.23+ | `find_package(result CONFIG REQUIRED)`, `FetchContent` or `add_subdirectory`; link `result::result` |
-| Conan 2 | `conan create .`, then `requires("result/1.5.0")` |
+| Conan 2 | `conan create .`, then `requires("result/1.6.0")` |
 | vcpkg | `vcpkg install result --overlay-ports=<checkout>/ports` |
 | xmake | `includes("<checkout>")` and `add_deps("result")` |
 | mcpp | `mcpp add akj7.result@1.5.0` (from the mcpp index), then `import result;` |
