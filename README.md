@@ -1,4 +1,22 @@
-# result
+<!--! \cond
+-->
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <img src="docs/assets/banner-light.svg" alt="result" width="100%">
+  </picture>
+</h1>
+<!--! \endcond
+-->
+
+<div align="center">
+
+[![CI](https://github.com/AKJ7/result/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AKJ7/result/actions/workflows/ci.yml?query=branch%3Amain)
+[![Release](https://img.shields.io/github/v/release/AKJ7/result)](https://github.com/AKJ7/result/releases/latest)
+[![C++20 | 23](https://img.shields.io/badge/C%2B%2B-20%20%7C%2023-blue)](https://github.com/AKJ7/result#compilers-debuggers-and-modules)
+[![License: MIT](https://img.shields.io/github/license/AKJ7/result)](LICENSE)
+
+</div>
 
 Error handling for C++20 with return values instead of exceptions. A function returns a
 `Result<T, E>`: either its value or its error. The compiler warns when a caller ignores it, one
@@ -134,6 +152,53 @@ described in `docs/build-systems.md`:
 | xmake | `includes("<checkout>")` and `add_deps("result")` |
 | mcpp | `mcpp add akj7.result@1.5.0` (from the mcpp index), then `import result;` |
 
+#### CMake example
+
+`CMakeLists.txt` downloads the library and links it; nothing has to be installed first:
+
+```cmake
+cmake_minimum_required(VERSION 3.23)
+project(app LANGUAGES CXX)
+
+include(FetchContent)
+FetchContent_Declare(result
+  GIT_REPOSITORY https://github.com/AKJ7/result
+  GIT_TAG v1.6.0)
+FetchContent_MakeAvailable(result)
+
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE result::result)   # also requires C++20
+```
+
+`main.cpp`:
+
+```cpp
+#include <iostream>
+#include <string>
+
+#include <result/result.hpp>
+
+using result::Result, result::Ok, result::Err;
+
+Result<int, std::string> divide(int a, int b) {
+    if (b == 0) return Err(std::string("division by zero"));
+    return Ok(a / b);
+}
+
+int main() {
+    std::cout << divide(12, 3) << '\n';               // Ok(4)
+    std::cout << divide(1, 0).value_or(-1) << '\n';   // -1
+}
+```
+
+```console
+$ cmake -B build && cmake --build build
+$ ./build/app
+```
+
+With an installed copy, replace the three `FetchContent` commands with
+`find_package(result 1 CONFIG REQUIRED)`.
+
 ## Compilers, debuggers and modules
 
 - **Compilers:** CI tests every change with GCC 13 and 14, Clang 18 and 20 (with libstdc++) and
@@ -198,70 +263,69 @@ Each is one small program; run it with `cx run --example <name>`.
 
 `cx bench --profile release-cxx23` runs three Google Benchmark programs in `benches/`; the rows
 not marked C++23 measure the same with `--profile release`. The numbers below are nanoseconds,
-**GCC 15.2 / Clang 21.1**, on an Intel Core Ultra 5 226V under Linux, measured on 2026-12-19
-with each benchmark pinned to one core (`taskset -c 2`), median of 9 runs. The arguments are the
-share of inputs that fail. Lower is better; differences under about 5% are noise.
+**GCC 15.2 / Clang 21.1**, on an Intel Core Ultra 5 226V under Linux, measured on 2026-12-28
+with each benchmark pinned to one core (`taskset -c 2`), median of 9 runs of 0.1 s in random order.
+The arguments are the share of inputs that fail. Lower is better; differences under about 5% are noise.
 
 **Error handling styles** (`benches/runtime.cpp`): parse two numbers and add them, per call.
 
 | Style | 0% fail | 1% fail | 50% fail |
 | --- | --- | --- | --- |
-| Error codes (`bool` + out parameter) | 5.5 / 4.6 | 5.7 / 5.0 | 3.3 / 2.8 |
-| `Result`, `RESULT_TRY_ASSIGN` | 5.5 / 4.6 | 5.9 / 4.5 | 3.3 / 2.8 |
-| `Result`, `and_then` | 5.4 / 5.1 | 5.7 / 5.0 | 3.3 / 3.1 |
-| `Result`, `co_await` | 10.5 / 8.4 | 10.7 / 8.4 | 8.9 / 8.6 |
-| `std::expected`, `and_then` (C++23) | 5.6 / 5.2 | 5.9 / 5.1 | 3.4 / 3.0 |
-| Exceptions | 4.8 / 5.2 | 12.1 / 11.5 | 463.7 / 376.5 |
+| Error codes (`bool` + out parameter) | 5.4 / 4.5 | 5.6 / 4.4 | 3.3 / 2.7 |
+| `Result`, `RESULT_TRY_ASSIGN` | 5.4 / 4.5 | 5.6 / 4.4 | 3.3 / 2.7 |
+| `Result`, `and_then` | 5.4 / 5.0 | 5.6 / 4.9 | 3.2 / 3.0 |
+| `Result`, `co_await` | 10.5 / 8.1 | 10.7 / 8.1 | 8.7 / 8.2 |
+| `std::expected`, `and_then` (C++23) | 5.4 / 5.2 | 5.6 / 4.9 | 3.2 / 3.0 |
+| Exceptions | 4.7 / 4.9 | 11.8 / 11.0 | 448.6 / 366.0 |
 
 - `RESULT_TRY_ASSIGN` costs the same as error codes, with both compilers. `and_then` costs the same as
-  `std::expected`'s `and_then`; with Clang, both chains cost about 10% more than it.
+  `std::expected`'s `and_then`; with Clang, both chains cost 10% to 14% more than it.
 - `co_await` costs about twice as much as `RESULT_TRY_ASSIGN`: each call is a coroutine, with a
   frame. Frames are recycled per thread, so a call doesn't reach the heap, but the coroutine
   machinery remains: use it for convenience, not in hot loops.
-- Exceptions are cheapest when nothing fails, and more than 100 times slower than error codes or
+- Exceptions are cheapest with GCC when nothing fails, and more than 100 times slower than error codes or
   `RESULT_TRY_ASSIGN` when half the inputs fail.
 
 **New features** (`benches/features.cpp`), per input:
 
 | Benchmark | 0% fail | 1% fail | 50% fail |
 | --- | --- | --- | --- |
-| `Option`: `filter`, `transform`, `value_or` | 2.9 / 3.0 | 3.0 / 2.9 | 2.2 / 2.2 |
-| `std::optional`: `and_then`, `transform`, `value_or` (C++23) | 2.9 / 2.9 | 2.9 / 2.8 | 2.2 / 2.1 |
-| `std::optional`, the same by hand | 2.9 / 2.8 | 3.0 / 2.7 | 2.1 / 1.9 |
-| `RESULT_TRY_ASSIGN` on `std::expected` (C++23) | 5.5 / 5.1 | 5.8 / 5.2 | 3.3 / 3.0 |
-| `std::expected`, early returns by hand | 5.5 / 4.9 | 5.8 / 4.7 | 3.3 / 2.8 |
-| `Result<int, enum>` | 2.8 / 2.3 | 2.9 / 2.3 | 2.2 / 1.7 |
-| `Result<int, std::string>` | 3.0 / 2.3 | 3.2 / 2.2 | 7.0 / 5.7 |
-| `Result<int, Error>` with `fail` and `.context()` | 2.8 / 3.6 | 3.3 / 4.2 | 31.9 / 38.0 |
-| `collect` (stops at the first error) | 3.2 / 2.3 | 0.25 / 0.16 | 0.01 / 0.01 |
-| `collect_all` (keeps every error) | 3.6 / 2.5 | 3.5 / 2.4 | 2.7 / 2.0 |
-| `Result<int, enum>`: 3 steps of `and_then` | 5.4 / 6.8 | 5.3 / 6.7 | 3.9 / 4.9 |
-| `Diagnosed<int, enum>`: the same, with no warnings | 5.8 / 5.0 | 5.8 / 4.9 | 3.9 / 3.6 |
+| `Option`: `filter`, `transform`, `value_or` | 2.8 / 3.0 | 2.9 / 3.0 | 2.3 / 2.2 |
+| `std::optional`: `and_then`, `transform`, `value_or` (C++23) | 2.8 / 2.9 | 3.0 / 2.8 | 2.3 / 2.0 |
+| `std::optional`, the same by hand | 2.8 / 2.8 | 2.9 / 2.7 | 2.2 / 1.9 |
+| `RESULT_TRY_ASSIGN` on `std::expected` (C++23) | 5.5 / 4.9 | 5.7 / 4.8 | 3.4 / 2.8 |
+| `std::expected`, early returns by hand | 5.5 / 4.7 | 5.8 / 4.6 | 3.4 / 2.7 |
+| `Result<int, enum>` | 2.7 / 2.3 | 2.9 / 2.3 | 2.3 / 1.7 |
+| `Result<int, std::string>` | 2.8 / 2.2 | 3.0 / 2.2 | 7.2 / 5.7 |
+| `Result<int, Error>` with `fail` and `.context()` | 2.7 / 3.6 | 3.3 / 4.0 | 35.6 / 37.3 |
+| `collect` (stops at the first error) | 3.1 / 2.3 | 0.24 / 0.16 | 0.01 / 0.02 |
+| `collect_all` (keeps every error) | 3.5 / 2.5 | 3.4 / 2.3 | 2.8 / 2.1 |
+| `Result<int, enum>`: 3 steps of `and_then` | 3.3 / 4.2 | 3.5 / 4.1 | 2.4 / 3.0 |
+| `Diagnosed<int, enum>`: the same, with no warnings | 3.6 / 3.1 | 3.8 / 3.0 | 2.5 / 2.2 |
 
-- `Option`'s methods cost the same as `std::optional`'s with GCC. With Clang they cost up to 16%
-  more than the hand-written loop, and up to 7% more than `std::optional`'s methods.
+- `Option`'s methods cost the same as `std::optional`'s with GCC. With Clang they cost up to 19%
+  more than the hand-written loop, and up to 9% more than `std::optional`'s methods.
 - With GCC 15, a `const std::optional` local can make a loop twice as slow: GCC stores it to the
   stack in two parts and reads it back in one, which stalls the CPU. `const` locals of `Option`
   and `Result` don't hit this.
 - `RESULT_TRY_ASSIGN` on a `std::expected` costs the same as writing the early returns by hand with GCC, and up
-  to 10% more with Clang.
+  to 4% more with Clang.
 - `result::Error` costs nothing extra while nothing fails with GCC, and about 1.6 times an enum
   error with Clang, as its `Result` isn't trivially copyable. A failure costs 60 to 70 ns: the
   message is formatted, and the error and its context are allocated. Use an enum error in hot
   loops where failures are common.
 - `collect` stops reading at the first error, so its per-input cost falls as errors get common;
   `collect_all` always reads everything.
-- A `Diagnosed` that doesn't warn costs up to 8% more than a `Result` with GCC, and with Clang
-  about a quarter less, as Clang compiles the `Result` chain into slower code. These two rows were
-  measured on 2026-12-25, the same way as the others.
+- A `Diagnosed` that doesn't warn costs up to 9% more than a `Result` with GCC, and with Clang
+  about a quarter less, as Clang compiles the `Result` chain into slower code.
 
 **Niche storage**: summing 1 Mi `Option<Fd>` (4 bytes each, with a `niche_traits`) takes
-**192 / 163 µs**, against **346 / 304 µs** for `std::optional<Fd>` (8 bytes each): half the
+**184 / 160 µs**, against **331 / 286 µs** for `std::optional<Fd>` (8 bytes each): half the
 memory, about 45% less time.
 
 **Generated code** (`benches/codegen.cpp`, `cx asm benches/codegen.cpp <function> --release`):
-`value()` on an `Ok` takes 0.69 / 0.69 ns, a `transform`/`and_then`/`transform_error` chain 0.71 / 1.13 ns, and
-two `RESULT_TRY_ASSIGN` steps 1.38 / 1.60 ns. The same two steps written by hand take 2.85 / 1.60
+`value()` on an `Ok` takes 0.67 / 0.67 ns, a `transform`/`and_then`/`transform_error` chain 0.70 / 1.10 ns, and
+two `RESULT_TRY_ASSIGN` steps 1.36 / 1.59 ns. The same two steps written by hand take 2.80 / 1.61
 ns. Clang compiles both into the same instructions. GCC turns the hand-written second check into
 a branch, which the benchmark's one-in-eight failures make mispredict, and `RESULT_TRY_ASSIGN`'s
 into a conditional move; when nothing fails, the hand-written version is the faster one (1.12
