@@ -1,15 +1,19 @@
+<!--! \cond
+-->
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
     <img src="docs/assets/banner-light.svg" alt="result" width="100%">
   </picture>
 </h1>
+<!--! \endcond
+-->
 
 <div align="center">
 
 [![CI](https://github.com/AKJ7/result/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AKJ7/result/actions/workflows/ci.yml?query=branch%3Amain)
 [![Release](https://img.shields.io/github/v/release/AKJ7/result)](https://github.com/AKJ7/result/releases/latest)
-[![C++20 | 23](https://img.shields.io/badge/C%2B%2B-20%20%7C%2023-blue)](#compilers-debuggers-and-modules)
+[![C++20 | 23](https://img.shields.io/badge/C%2B%2B-20%20%7C%2023-blue)](https://github.com/AKJ7/result#compilers-debuggers-and-modules)
 [![License: MIT](https://img.shields.io/github/license/AKJ7/result)](LICENSE)
 
 </div>
