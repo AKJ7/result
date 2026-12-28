@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="t d">
+<title id="t">result</title>
+<desc id="d">A lowercase r drawn as a fork: a straight blue stem for the value and an orange arm for the error.</desc>
+<path fill="#3B82F6" d="M26 14h26v100H26z"/><path fill="#F2643D" d="M60 84V70C60 36 76 14 108 14V40C94 40 86 50 86 70V84z"/>
+</svg>

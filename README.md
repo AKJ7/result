@@ -1,9 +1,18 @@
-# result
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <img src="docs/assets/banner-light.svg" alt="result" width="100%">
+  </picture>
+</h1>
+
+<div align="center">
 
 [![CI](https://github.com/AKJ7/result/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AKJ7/result/actions/workflows/ci.yml?query=branch%3Amain)
 [![Release](https://img.shields.io/github/v/release/AKJ7/result)](https://github.com/AKJ7/result/releases/latest)
 [![C++20 | 23](https://img.shields.io/badge/C%2B%2B-20%20%7C%2023-blue)](#compilers-debuggers-and-modules)
 [![License: MIT](https://img.shields.io/github/license/AKJ7/result)](LICENSE)
+
+</div>
 
 Error handling for C++20 with return values instead of exceptions. A function returns a
 `Result<T, E>`: either its value or its error. The compiler warns when a caller ignores it, one
